@@ -719,9 +719,10 @@
     $('#dlg').innerHTML = `<form method="dialog"><h2 id="dlg-title">${title}</h2>${body}<div class="end">${extra}<button type="button" class="btn" data-do="close">${submit ? 'Avbryt' : 'Lukk'}</button>${submit ? `<button class="btn main">${okText}</button>` : ''}</div></form>`;
     if (!$('#dlg').open) $('#dlg').showModal();
     $('#dlg').scrollTop = 0;
+    settle();
   }
   const close = () => $('#dlg').close();
-  $('#dlg').addEventListener('close', () => { if (!$('#dlg').open) $('#dlg').innerHTML = ''; });
+  $('#dlg').addEventListener('close', () => { if (!$('#dlg').open) $('#dlg').innerHTML = ''; settle(); });
   const inp = (id, label, value, attrs = '') => `<label class="f">${label}<input id="${id}" name="${id}" autocomplete="off" value="${esc(value)}" ${attrs}></label>`;
   const NUM = 'inputmode="numeric" maxlength="5"';
 
@@ -870,16 +871,30 @@
   /* ---------- Hendelser ---------- */
 
   const byId = (id) => S.projects.find((p) => p.id === id) || cur();
-  // Bytter skjermbilde slik at tilbakeknappen på telefonen går til forrige.
+  /* Tilbakeknappen lukker først det som ligger oppå, går så til Prosjekter, og neste trykk går ut av appen.
+     Loggen i nettleseren holdes derfor like dyp som det brukeren ser: ett steg for en annen skjerm enn
+     Prosjekter og ett for en åpen dialog, uansett hvor mange skjermer man har vært innom. */
+  let depth = 0, moving = false;
+  function settle() {
+    if (moving || depth < 0) return;
+    const want = (S.view === 'prosjekter' ? 0 : 1) + ($('#dlg').open ? 1 : 0);
+    try {
+      while (depth < want) { history.pushState({ depth: depth + 1 }, ''); depth++; }
+      if (depth > want) { moving = true; history.go(want - depth); }
+    } catch { depth = -1; /* ikke tillatt i forhåndsvisning */ }
+  }
+  addEventListener('popstate', (e) => {
+    if (depth < 0) return;
+    depth = e.state?.depth || 0;
+    if (moving) moving = false;
+    else if ($('#dlg').open) close();
+    else if (S.view !== 'prosjekter') { S.view = 'prosjekter'; save(); render(); scrollTo(0, 0); }
+    settle();
+  });
   function go(view) {
-    if (view !== S.view) try { history.pushState({ view }, '', `#${view}`); } catch { /* ikke tillatt i forhåndsvisning */ }
     S.view = view;
     scrollTo(0, 0);
   }
-  addEventListener('popstate', (e) => {
-    if ($('#dlg').open) close();
-    if (e.state?.view) { S.view = e.state.view; save(); render(); }
-  });
 
   const actions = {
     view: (b) => { go(b.dataset.v); },
@@ -986,7 +1001,7 @@
       }, () => { $('#b-msg').textContent = 'Fikk ikke lagret PDF-ene. Ingenting er endret.'; });
       return false;
     },
-    reload: () => { location.reload(); return false; },
+    reload: () => { setTimeout(() => location.reload(), moving ? 200 : 0); return false; },
     close: () => { close(); return false; },
   };
 
@@ -1053,10 +1068,14 @@
     showPhotos();
     if (S.projects.some((p) => p.patterns.some((x) => x.kind === 'fil' && !thumbs.has(x.id)))) makeThumbs();
     if (key) $(`#app ${key}`)?.focus({ preventScroll: true });
+    settle();
   }
 
+  try {
+    depth = history.state?.depth || 0;
+    history.replaceState({ depth }, '', location.pathname + location.search);
+  } catch { depth = -1; }
   render();
-  try { history.replaceState({ view: S.view }, '', `#${S.view}`); } catch { /* ikke tillatt i forhåndsvisning */ }
   awake();
   protect().catch(() => {}).then(() => { emptyOldTrash(); return tidyFiles(); }).catch(() => {});
   // Be om at nettleseren ikke rydder bort tallene, og gjør appen klar til bruk uten nett.
