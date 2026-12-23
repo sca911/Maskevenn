@@ -1,8 +1,29 @@
 # Maskevenn
 
-Strikkeprosjekter med oppskrift, rundeteller, felle- og økeguide og strikkefasthet. Vanlig nettside uten byggesteg, som kan installeres som app.
+En rolig strikkeapp på norsk som holder styr på prosjektene, oppskriftene og omgangene dine.
 
-Prosjekter, tall og opplastede PDF-er ligger i nettleseren til den som bruker appen, og aldri på serveren. Henter noen prosjektbilde fra nettet, får serveren lenken (`app/bilde.php`), sender bildet tilbake og lagrer ingenting. Den som vil, kan slå på automatisk kopi til sin egen Google Disk. Se under.
+**[Åpne Maskevenn](https://maskevenn.scadev.no)**. Den er gratis, og kan legges på hjemskjermen som en vanlig app.
+
+<p>
+  <img src="docs/prosjekter.png" width="260" alt="Oversikt over strikkeprosjektene">
+  <img src="docs/teller.png" width="260" alt="Rundetelleren med stort tall og påminnelse om økning">
+  <img src="docs/guide.png" width="260" alt="Guiden som fordeler fellinger jevnt">
+</p>
+
+- **Prosjekter:** eget bilde, garn, pinner, strikkefasthet og notater, og litt konfetti når du er ferdig.
+- **Teller:** én stor knapp, med rapporter og påminnelser som følger omgangen.
+- **Guide:** regner ut jevn felling og øking, luetopp, erme og raglan, og kan følges rett i telleren.
+- **Strikkefasthet:** sier om du bør bytte til større eller mindre pinne.
+- **Oppskrifter:** PDF, bilde eller lenke. PDF-er leses i appen, og den husker hvor du var.
+- **Uten nett:** alt du har lagt inn, virker også uten dekning.
+
+## Personvern
+
+Ingen reklame eller sporing. Prosjekter, bilder og PDF-er ligger på din egen enhet og lagres aldri på serveren. Den som vil, kan slå på automatisk kopi til sin egen Google Disk. Mer på [personvernsiden](https://maskevenn.scadev.no/personvern.html).
+
+# For utviklere
+
+Vanlig nettside uten byggesteg. Serveren gjør bare to ting: henter prosjektbilde fra en lenke uten å lagre det (`app/bilde.php`), og tar innloggingen for kopi i Google Disk (`app/konto.php`).
 
 ## Utrulling
 
