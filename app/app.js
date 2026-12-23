@@ -394,13 +394,51 @@
 
   /* ---------- Leseren: oppskriften i full skjerm ---------- */
 
-  // Hvor langt man har lest, per fil. Ligger for seg selv, så det ikke rører prosjektene.
+  // Utsnittet man så sist, per fil: siden øverst (n), hvor på den (x og y, som andel av siden) og zoom (z).
+  // Andeler gjør at det stemmer også når skjermen snus. Ligger for seg selv, så det ikke rører prosjektene.
   const READ = `${KEY}-lest`;
   const readPlaces = () => { try { return JSON.parse(localStorage.getItem(READ)) || {}; } catch { return {}; } };
-  function savePlace(id, place) {
-    try { localStorage.setItem(READ, JSON.stringify({ ...readPlaces(), [id]: place })); } catch { /* fullt lager, stedet huskes ikke */ }
+  let reading = null; // { id, place } mens leseren er åpen
+  function savePlace() {
+    if (!reading?.place) return;
+    try { localStorage.setItem(READ, JSON.stringify({ ...readPlaces(), [reading.id]: reading.place })); } catch { /* fullt lager, stedet huskes ikke */ }
   }
-  const ZOOM = [1, 1.5, 2, 3];
+  // Telefonen kan stenge appen uten varsel når man går ut av den, så stedet lagres i samme øyeblikk.
+  addEventListener('pagehide', savePlace);
+  document.addEventListener('visibilitychange', savePlace);
+
+  // Gir antall sider, formen på hver side, og en funksjon som tegner et utsnitt av en side i ønsket bredde.
+  async function openSheets(f, here) {
+    if (f.type !== 'application/pdf') {
+      const img = await createImageBitmap(new Blob([f.data], { type: f.type }));
+      return {
+        shapes: [img.width / img.height],
+        max: img.width,
+        draw: async (n, width, x, y, canvas) => {
+          const k = img.width / width, c = canvas.getContext('2d');
+          c.fillStyle = '#fff';
+          c.fillRect(0, 0, canvas.width, canvas.height);
+          c.drawImage(img, x * k, y * k, canvas.width * k, canvas.height * k, 0, 0, canvas.width, canvas.height);
+        },
+      };
+    }
+    const job = await openPdf(f.data);
+    if (!here()) { job.destroy(); return null; }
+    pdfJobs.add(job);
+    const doc = await job.promise, shapes = [];
+    for (let n = 1; n <= doc.numPages; n++) { const v = (await doc.getPage(n)).getViewport({ scale: 1 }); shapes.push(v.width / v.height); }
+    return {
+      shapes,
+      max: Infinity,
+      draw: async (n, width, x, y, canvas) => {
+        const page = await doc.getPage(n);
+        const viewport = page.getViewport({ scale: width / page.getViewport({ scale: 1 }).width, offsetX: -x, offsetY: -y });
+        await page.render({ canvas, viewport, background: '#fff' }).promise;
+      },
+    };
+  }
+
+  const ZOOM_MAX = 6, PAGE_PIXELS = 9e6;
   async function readDialog(id) {
     closePdf();
     const x = S.projects.flatMap((p) => p.patterns).find((y) => y.id === id);
@@ -408,71 +446,220 @@
     const tool = (act, name, d) => `<button type="button" class="round" data-read="${act}" aria-label="${name}">${icon(d)}</button>`;
     dialog(esc(x.name), `<p class="pmsg" role="status">Åpner oppskriften …</p><div class="read" id="read" tabindex="0"><div class="sheets"></div></div>`, null);
     $('#dlg').classList.add('full');
-    $('#dlg .end').innerHTML = `<button type="button" class="btn" data-do="close">Lukk</button><span class="grow"></span>${tool('ut', 'Mindre', 'M5 12H19')}${tool('inn', 'Større', 'M12 5V19M5 12H19')}<button type="button" class="btn" data-do="file" data-how="del" data-id="${esc(id)}">Del</button>`;
+    $('#dlg .end').innerHTML = `<button type="button" class="btn" data-do="close">Lukk</button><output class="grow" id="read-at"></output>${tool('ut', 'Mindre', 'M5 12H19')}${tool('inn', 'Større', 'M12 5V19M5 12H19')}<button type="button" class="btn" data-do="file" data-how="del" data-id="${esc(id)}">Del</button>`;
     const box = $('#read'), sheets = box.firstChild, msg = box.previousElementSibling, here = () => box.isConnected;
-    const place = { at: 0, zoom: 0, ...readPlaces()[id] };
-    let f = null;
+    let f = null, pages = null;
     try { f = await getFile(id); } catch { /* meldes under */ }
     if (!here()) return;
     if (!f) { msg.textContent = 'Filen ligger ikke på denne enheten. Last den opp på nytt.'; return; }
-    try {
-      let shapes, draw;
-      if (f.type === 'application/pdf') {
-        const job = await openPdf(f.data);
-        if (!here()) { job.destroy(); return; }
-        pdfJobs.add(job);
-        const doc = await job.promise;
-        shapes = [];
-        for (let n = 1; n <= doc.numPages; n++) { const v = (await doc.getPage(n)).getViewport({ scale: 1 }); shapes.push(v.width / v.height); }
-        draw = (n, width) => drawPage(doc, n, width, 8000);
-      } else {
-        const img = await picture(f.data, f.type, 4000, 8000);
-        shapes = [img.width / img.height];
-        draw = async () => img;
+    try { pages = await openSheets(f, here); } catch { if (here()) msg.textContent = 'Fikk ikke åpnet oppskriften. Prøv «Del» for å bruke en annen app.'; }
+    if (!pages || !here()) return;
+    msg.textContent = '';
+    const total = pages.shapes.length;
+    sheets.innerHTML = pages.shapes.map((v, i) => `<div class="leaf" data-n="${i + 1}" role="img" aria-label="Side ${i + 1} av ${total}" style="aspect-ratio:${v.toFixed(5)}"></div>`).join('');
+    const leaves = [...sheets.children];
+
+    /* Hvor vi er. Et punkt er en side og andeler av den, så det står fast mens størrelsen endres. */
+    const limit = (z) => Math.min(ZOOM_MAX, Math.max(1, z || 1));
+    const pointAt = (px, py) => {
+      const y = box.scrollTop + py;
+      const leaf = leaves.findLast((e) => e.offsetTop <= y) || leaves[0];
+      return { leaf, x: (box.scrollLeft + px) / sheets.offsetWidth, y: (y - leaf.offsetTop) / leaf.offsetHeight };
+    };
+    let place, placed = [0, 0], fits = '';
+    const frame = () => `${box.clientWidth}x${box.clientHeight}`;
+    const move = (z, point, px, py) => {
+      place.z = limit(z);
+      sheets.style.width = `${place.z * 100}%`;
+      box.classList.toggle('free', place.z > 1.02);
+      box.scrollTop = point.leaf.offsetTop + point.y * point.leaf.offsetHeight - py;
+      box.scrollLeft = point.x * sheets.offsetWidth - px;
+    };
+    const show = () => {
+      const mid = pointAt(0, box.clientHeight / 2);
+      $('#read-at').textContent = total > 1 ? `${mid.leaf.dataset.n} av ${total}` : '';
+      $('[data-read=ut]').disabled = place.z <= 1;
+      $('[data-read=inn]').disabled = place.z >= ZOOM_MAX;
+    };
+    let saveTimer, sharpTimer;
+    const note = () => {
+      if (!here() || !box.clientHeight || frame() !== fits) return; // skjermen snus, og restore() er på vei
+      const at = pointAt(0, 0);
+      Object.assign(place, { n: Number(at.leaf.dataset.n), x: at.x, y: at.y });
+      show();
+      clearTimeout(saveTimer);
+      saveTimer = setTimeout(savePlace, 150);
+      clearTimeout(sharpTimer);
+      sharpTimer = setTimeout(sharpen, 120);
+    };
+    // Setter utsnittet tilbake uten å skrive over det, så det tåler at skjermen snus fram og tilbake.
+    const restore = () => {
+      move(place.z, { leaf: leaves[Math.min(total, place.n) - 1], x: place.x, y: place.y }, 0, 0);
+      placed = [box.scrollTop, box.scrollLeft];
+      fits = frame();
+      show();
+      clearTimeout(sharpTimer);
+      sharpTimer = setTimeout(sharpen, 120);
+    };
+    const old = readPlaces()[id] || {};
+    place = { n: Math.max(1, Math.round(old.n) || 1), x: Number(old.x) || 0, y: Number(old.y) || 0, z: limit(old.z ?? [1, 1.5, 2, 3][old.zoom]) };
+    if (!old.n && old.at) { // lagret av den første utgaven av leseren: andel av hele oppskriften
+      sheets.style.width = `${place.z * 100}%`;
+      box.scrollTop = old.at * sheets.offsetHeight;
+      const at = pointAt(0, 0);
+      Object.assign(place, { n: Number(at.leaf.dataset.n), x: at.x, y: at.y });
+    }
+    reading = { id, place };
+
+    /* Tegning. Hele siden tegnes i passe størrelse, og det man ser på når man har zoomet inn, tegnes skarpt oppå.
+       Bare sidene i nærheten er tegnet, ellers ville lange oppskrifter fylt minnet. */
+    const near = new Set(), dpr = Math.min(4, devicePixelRatio || 1);
+    let queue = Promise.resolve(), round = 0;
+    const later = (fn) => { queue = queue.then(() => (here() ? fn() : null)).catch(() => { if (here()) msg.textContent = 'Fikk ikke tegnet alle sidene.'; }); };
+    const sheet = (w, h) => Object.assign(document.createElement('canvas'), { width: Math.max(1, Math.round(w)), height: Math.max(1, Math.round(h)) });
+    const base = (leaf) => later(async () => {
+      const shape = pages.shapes[leaf.dataset.n - 1];
+      const width = Math.round(Math.min(pages.max, Math.sqrt(PAGE_PIXELS * shape), box.clientWidth * dpr * Math.min(2, place.z)));
+      if (!near.has(leaf) || Number(leaf.dataset.width) >= width) return;
+      const canvas = sheet(width, width / shape);
+      await pages.draw(Number(leaf.dataset.n), width, 0, 0, canvas);
+      if (!near.has(leaf)) return;
+      leaf.querySelector('.whole')?.remove();
+      canvas.className = 'whole';
+      leaf.prepend(canvas);
+      leaf.dataset.width = width;
+    });
+    function sharpen() {
+      const mine = ++round;
+      near.forEach(base);
+      later(async () => {
+        if (mine !== round) return;
+        const view = box.getBoundingClientRect(), fresh = new Set();
+        for (const leaf of near) {
+          const r = leaf.getBoundingClientRect(), width = Math.min(pages.max, r.width * dpr);
+          const left = Math.max(view.left, r.left), top = Math.max(view.top, r.top), w = Math.min(view.right, r.right) - left, h = Math.min(view.bottom, r.bottom) - top;
+          if (w < 1 || h < 1 || width < Number(leaf.dataset.width) * 1.1) continue;
+          const k = width / r.width, canvas = sheet(w * k, h * k);
+          await pages.draw(Number(leaf.dataset.n), width, (left - r.left) * k, (top - r.top) * k, canvas);
+          if (mine !== round || !here()) return;
+          canvas.className = 'sharp';
+          Object.assign(canvas.style, { left: `${((left - r.left) / r.width) * 100}%`, top: `${((top - r.top) / r.height) * 100}%`, width: `${(w / r.width) * 100}%`, height: `${(h / r.height) * 100}%` });
+          leaf.querySelector('.sharp')?.remove();
+          leaf.append(canvas);
+          fresh.add(leaf);
+        }
+        leaves.forEach((leaf) => { if (!fresh.has(leaf)) leaf.querySelector('.sharp')?.remove(); });
+      });
+    }
+    const seen = new IntersectionObserver((list) => list.forEach(({ target, isIntersecting }) => {
+      if (isIntersecting) { near.add(target); base(target); } else { near.delete(target); target.replaceChildren(); delete target.dataset.width; }
+    }), { root: box, rootMargin: '100% 0px' });
+
+    restore();
+    leaves.forEach((leaf) => seen.observe(leaf));
+    new ResizeObserver(() => { if (here() && box.clientHeight) restore(); }).observe(box);
+    box.addEventListener('scroll', () => {
+      if (Math.abs(box.scrollTop - placed[0]) < 1 && Math.abs(box.scrollLeft - placed[1]) < 1) return;
+      if (frame() === fits) placed = [NaN, NaN];
+      note();
+    });
+
+    /* Fingre: to fingre kniper, og dobbelttrykk zoomer inn og ut. Én finger ruller som ellers på telefonen, men er
+       det zoomet inn, flytter vi arket selv. Nettleseren låser skrå drag til én retning, og det gjør ikke en PDF-app. */
+    const inBox = (px, py) => { const r = box.getBoundingClientRect(); return [px - r.left, py - r.top]; };
+    let glideId = 0;
+    const glide = (z, px, py) => {
+      const from = place.z, to = limit(z), point = pointAt(px, py), start = performance.now(), mine = ++glideId;
+      const time = matchMedia('(prefers-reduced-motion: reduce)').matches ? 1 : 200;
+      const step = (now) => {
+        if (mine !== glideId || !here()) return;
+        const t = Math.min(1, Math.max(0, (now - start) / time)), k = 1 - (1 - t) ** 3;
+        move(from * (to / from) ** k, point, px, py);
+        note();
+        if (t < 1) requestAnimationFrame(step);
+      };
+      requestAnimationFrame(step);
+    };
+    const coast = (vx, vy) => {
+      const mine = ++glideId;
+      let last = performance.now();
+      const step = (now) => {
+        if (mine !== glideId || !here()) return;
+        const dt = Math.max(0, now - last), slow = Math.exp(-dt / 325);
+        last = now;
+        box.scrollLeft -= vx * dt;
+        box.scrollTop -= vy * dt;
+        vx *= slow;
+        vy *= slow;
+        if (Math.hypot(vx, vy) > 0.03) requestAnimationFrame(step);
+      };
+      requestAnimationFrame(step);
+    };
+    let pinch = null, pan = null;
+    const grab = (e) => { const t = e.touches[0]; pan = { x: t.clientX, y: t.clientY, t: e.timeStamp, vx: 0, vy: 0, left: box.scrollLeft, top: box.scrollTop }; };
+    const spread = (t) => ({ d: Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY) || 1, at: inBox((t[0].clientX + t[1].clientX) / 2, (t[0].clientY + t[1].clientY) / 2) });
+    box.addEventListener('touchstart', (e) => {
+      glideId++;
+      pan = null;
+      if (e.touches.length === 1 && place.z > 1.02) grab(e);
+      if (e.touches.length !== 2) return;
+      if (e.cancelable) e.preventDefault();
+      const { d, at } = spread(e.touches);
+      pinch = { d, z: place.z, point: pointAt(...at) };
+      box.style.overflow = 'hidden'; // ellers ville telefonen rullet samtidig
+    }, { passive: false });
+    box.addEventListener('touchmove', (e) => {
+      if (pan && e.touches.length === 1) {
+        if (e.cancelable) e.preventDefault();
+        const t = e.touches[0], dt = Math.max(1, e.timeStamp - pan.t), mix = Math.min(1, dt / 40);
+        pan.vx += ((t.clientX - pan.x) / dt - pan.vx) * mix;
+        pan.vy += ((t.clientY - pan.y) / dt - pan.vy) * mix;
+        pan.left -= t.clientX - pan.x;
+        pan.top -= t.clientY - pan.y;
+        Object.assign(pan, { x: t.clientX, y: t.clientY, t: e.timeStamp });
+        box.scrollTo(pan.left, pan.top);
+        pan.left = Math.min(Math.max(0, pan.left), box.scrollWidth - box.clientWidth);
+        pan.top = Math.min(Math.max(0, pan.top), box.scrollHeight - box.clientHeight);
+        return;
       }
-      if (!here()) return;
-      msg.textContent = '';
-      sheets.innerHTML = shapes.map((v, i) => `<div class="leaf" data-n="${i + 1}" role="img" aria-label="Side ${i + 1} av ${shapes.length}" style="aspect-ratio:${v.toFixed(4)}"></div>`).join('');
-      // Bare sidene rundt det man ser på, er tegnet. Ellers ville lange oppskrifter fylt minnet.
-      const near = new Set();
-      let queue = Promise.resolve();
-      const paint = (leaf) => {
-        const width = Math.min(3000, Math.round(leaf.clientWidth * Math.min(3, devicePixelRatio || 1)));
-        queue = queue.then(async () => {
-          if (!here() || !near.has(leaf) || Number(leaf.dataset.width) >= width) return;
-          const canvas = await draw(Number(leaf.dataset.n), width);
-          if (near.has(leaf)) { leaf.replaceChildren(canvas); leaf.dataset.width = width; }
-        }).catch(() => { if (here()) msg.textContent = 'Fikk ikke tegnet alle sidene.'; });
-      };
-      const zoom = () => {
-        const at = box.scrollTop / (sheets.offsetHeight || 1), mid = (box.scrollLeft + box.clientWidth / 2) / (sheets.offsetWidth || 1);
-        sheets.style.width = `${ZOOM[place.zoom] * 100}%`;
-        box.scrollTop = at * sheets.offsetHeight;
-        box.scrollLeft = mid * sheets.offsetWidth - box.clientWidth / 2;
-        $('[data-read=ut]').disabled = place.zoom === 0;
-        $('[data-read=inn]').disabled = place.zoom === ZOOM.length - 1;
-        near.forEach(paint);
-      };
-      place.zoom = Math.min(ZOOM.length - 1, Math.max(0, Number(place.zoom) || 0));
-      zoom();
-      box.scrollTop = place.at * sheets.offsetHeight;
-      const seen = new IntersectionObserver((list) => list.forEach(({ target, isIntersecting }) => {
-        if (isIntersecting) { near.add(target); paint(target); } else { near.delete(target); target.replaceChildren(); delete target.dataset.width; }
-      }), { root: box, rootMargin: '100% 0px' });
-      sheets.querySelectorAll('.leaf').forEach((leaf) => seen.observe(leaf));
-      let timer;
-      box.addEventListener('scroll', () => {
-        clearTimeout(timer);
-        timer = setTimeout(() => { if (here()) { place.at = box.scrollTop / sheets.offsetHeight; savePlace(id, place); } }, 150);
-      });
-      $('#dlg .end').addEventListener('click', (e) => {
-        const b = e.target.closest('[data-read]');
-        if (!b) return;
-        place.zoom += b.dataset.read === 'inn' ? 1 : -1;
-        zoom();
-        savePlace(id, place);
-      });
-    } catch { if (here()) msg.textContent = 'Fikk ikke åpnet oppskriften. Prøv «Del» for å bruke en annen app.'; }
+      if (!pinch || e.touches.length !== 2) return;
+      if (e.cancelable) e.preventDefault();
+      const { d, at } = spread(e.touches);
+      move((pinch.z * d) / pinch.d, pinch.point, ...at);
+      note();
+    }, { passive: false });
+    let pinchedAt = 0;
+    const release = (e) => {
+      if (pan && !e.touches.length) {
+        if (e.type === 'touchend' && e.timeStamp - pan.t < 60 && Math.hypot(pan.vx, pan.vy) > 0.15) coast(pan.vx, pan.vy);
+        pan = null;
+      }
+      if (!pinch || e.touches.length > 1) return;
+      pinch = null;
+      pinchedAt = e.timeStamp;
+      box.style.overflow = '';
+      if (e.touches.length === 1 && place.z > 1.02) grab(e); // én finger er igjen og kan dra videre
+      note();
+    };
+    box.addEventListener('touchend', release);
+    box.addEventListener('touchcancel', release);
+    let tapped = null;
+    box.addEventListener('click', (e) => {
+      const two = tapped && e.timeStamp - tapped.t < 350 && Math.hypot(e.clientX - tapped.x, e.clientY - tapped.y) < 40;
+      tapped = two || e.timeStamp - pinchedAt < 350 ? null : { t: e.timeStamp, x: e.clientX, y: e.clientY };
+      if (two) glide(place.z > 1.05 ? 1 : 2.5, ...inBox(e.clientX, e.clientY));
+    });
+    box.addEventListener('wheel', (e) => {
+      if (!e.ctrlKey) return;
+      e.preventDefault();
+      const at = inBox(e.clientX, e.clientY);
+      move(place.z * Math.exp(-e.deltaY / 200), pointAt(...at), ...at);
+      note();
+    }, { passive: false });
+    $('#dlg .end').addEventListener('click', (e) => {
+      const b = e.target.closest('[data-read]');
+      if (b) glide(place.z * (b.dataset.read === 'inn' ? 1.5 : 1 / 1.5), box.clientWidth / 2, box.clientHeight / 2);
+    });
   }
 
   /* ---------- Oversikt ---------- */
@@ -954,6 +1141,8 @@
 
   let onSubmit = null;
   function dialog(title, body, submit, okText = 'Lagre', extra = '', closeText = submit ? 'Avbryt' : 'Lukk') {
+    savePlace();
+    reading = null;
     onSubmit = submit;
     $('#dlg').innerHTML = `<form method="dialog"><h2 id="dlg-title">${title}</h2>${body}<div class="end">${extra}<button type="button" class="btn" data-do="close">${closeText}</button>${submit ? `<button class="btn main">${okText}</button>` : ''}</div></form>`;
     $('#dlg').classList.remove('full');
@@ -966,7 +1155,7 @@
     settle();
   }
   const close = () => { if ($('#dlg').open) $('#dlg').close(); };
-  $('#dlg').addEventListener('close', () => { if (!$('#dlg').open) { $('#dlg').innerHTML = ''; closePdf(); crop = null; } settle(); });
+  $('#dlg').addEventListener('close', () => { savePlace(); if (!$('#dlg').open) { reading = null; $('#dlg').innerHTML = ''; closePdf(); crop = null; } settle(); });
   const inp = (id, label, value, attrs = '') => `<label class="f">${label}<input id="${id}" name="${id}" autocomplete="off" value="${esc(value)}" ${attrs}></label>`;
   const NUM = 'inputmode="numeric" maxlength="5"';
 

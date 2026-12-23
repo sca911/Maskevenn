@@ -232,9 +232,11 @@ dialog.full{width:100%;height:100%;max-width:none;max-height:none;margin:0;borde
 .full h2{padding:calc(14px + env(safe-area-inset-top,0px)) 20px 12px;font-size:18px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .full form>*+*{margin-top:0}
 .full .pmsg{padding:0 20px 12px}
-.read{flex:1;overflow:auto;overscroll-behavior:contain;background:var(--bg)}
-.sheets{min-width:100%}
-.leaf{width:100%;margin-bottom:8px;background:#fff}
-.leaf canvas{display:block;width:100%;height:100%}
+.read{flex:1;overflow:auto;overscroll-behavior:contain;background:var(--bg);touch-action:pan-x pan-y;overflow-anchor:none;user-select:none;-webkit-user-select:none}
+.read.free{touch-action:none}
+.sheets{position:relative;min-width:100%}
+.leaf{position:relative;width:100%;margin-bottom:8px;background:#fff;overflow:hidden}
+.leaf canvas{position:absolute;display:block}
+.leaf .whole{inset:0;width:100%;height:100%}
 .full .end{flex-wrap:nowrap;align-items:center;padding:10px 16px calc(10px + env(safe-area-inset-bottom,0px));border-top:1px solid var(--line)}
-.full .grow{flex:1}
+.full .grow{flex:1;text-align:center;font-size:16px;color:var(--soft);white-space:nowrap}
