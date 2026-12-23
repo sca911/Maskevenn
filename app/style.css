@@ -178,7 +178,13 @@ summary{min-height:48px;display:list-item;padding-block:11px;cursor:pointer;font
 .thumb svg{width:28px}
 ::file-selector-button{border:0;border-radius:16px;margin-right:12px;padding:4px 14px;background:var(--mid);color:var(--ink);font:inherit;font-weight:500}
 .pages{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
-.pages:empty{display:none}
+.pmsg:empty{display:none}
+.strip{grid-template-columns:none;grid-auto-flow:column;grid-auto-columns:112px;justify-content:start;gap:10px;min-height:186px;overflow-x:auto;overscroll-behavior-x:contain;margin:0 -20px;padding:1px 20px 6px}
+.own{display:grid;gap:10px;margin-bottom:8px}
+.own h3{margin:0;font-size:18px;font-weight:600;overflow-wrap:anywhere}
+.own .btn{justify-self:start}
+.own [hidden],.pages[hidden]{display:none}
+#dlg:has(#pages) .end{position:sticky;bottom:-20px;margin:18px -20px -20px;padding:12px 20px 20px;background:var(--card)}
 .page{display:flex;flex-direction:column;align-items:center;gap:6px;border:0;padding:0;background:none;font-size:16px;color:var(--soft)}
 .sheet{display:block;width:100%;aspect-ratio:1/1.414;border-radius:14px;overflow:hidden;background:var(--bg);box-shadow:0 0 0 1px var(--line)}
 .sheet canvas{display:block;width:100%;height:100%;object-fit:cover;object-position:top}

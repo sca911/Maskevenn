@@ -231,7 +231,7 @@
     } catch { /* Stengt for andre nettsteder, det vanlige. */ }
     throw new Error(why);
   }
-  const photoFields = (url = '') => `<label class="f">Lim inn lenke til et bilde eller en side<input id="f-url" name="f-url" type="text" inputmode="url" autocomplete="off" autocapitalize="off" maxlength="2000" placeholder="https://" value="${esc(url)}"></label>
+  const photoFields = (url = '', lim = 'Lim') => `<label class="f">${lim} inn lenke til et bilde eller en side<input id="f-url" name="f-url" type="text" inputmode="url" autocomplete="off" autocapitalize="off" maxlength="2000" placeholder="https://" value="${esc(url)}"></label>
       <label class="f">Eller velg et bilde<input id="f-file" type="file" accept="image/*"></label>`;
   // Lagrer bildet fra skjemaet og gir id-en, tom tekst når ingenting er valgt. Ved feil står grunnen i skjemaet.
   async function photoFromForm() {
@@ -249,46 +249,74 @@
     }
   }
   /* Prosjektbilde fra oppskriften: bla i sidene, velg én, og flytt utsnittet. */
-  let pdfJob = null, crop = null;
-  const closePdf = () => { pdfJob?.destroy(); pdfJob = null; };
+  const pdfJobs = new Set();
+  let crop = null;
+  const closePdf = () => { pdfJobs.forEach((job) => job.destroy()); pdfJobs.clear(); };
   function setPhoto(id, photo) {
     const p = S.projects.find((x) => x.id === id); // tilstanden kan være lest inn på nytt imens
     if (p) p.photo = photo;
   }
-  async function pagesDialog(p, x) {
-    closePdf();
-    dialog('Velg en side', '<p id="b-msg" role="status">Åpner oppskriften …</p><div class="pages" id="pages"></div>', null);
-    const box = $('#pages'), here = () => box.isConnected;
+  // Fyller boksen med små bilder av sidene. Beskjeder står i avsnittet rett foran boksen.
+  async function fillPages(box, p, x, root) {
+    const msg = box.previousElementSibling, here = () => box.isConnected;
+    const say = (t) => { if (here()) { msg.textContent = t; box.hidden = !!t; } };
     let f = null;
     try { f = await getFile(x.id); } catch { /* meldes under */ }
-    if (!here()) return;
-    if (!f) { $('#b-msg').textContent = 'Filen ligger ikke på denne enheten. Last den opp på nytt.'; return; }
+    if (!here()) return 0;
+    if (!f) { say('Filen ligger ikke på denne enheten. Last den opp på nytt.'); return 0; }
     try {
-      if (f.type !== 'application/pdf') { cropDialog(p.id, await picture(f.data, f.type, 1200, 6000)); return; }
-      const job = await openPdf(f.data);
-      if (!here()) { job.destroy(); return; }
-      pdfJob = job;
-      const doc = await job.promise;
-      if (!here()) return;
-      $('#b-msg').textContent = '';
-      box.innerHTML = Array.from({ length: doc.numPages }, (_, i) => `<button type="button" class="page" data-n="${i + 1}" aria-label="Side ${i + 1}"><span class="sheet"></span>${i + 1}</button>`).join('');
+      let count = 1, draw = (nr, width, maxH) => picture(f.data, f.type, width, maxH);
+      if (f.type === 'application/pdf') {
+        const job = await openPdf(f.data);
+        if (!here()) { job.destroy(); return 0; }
+        pdfJobs.add(job);
+        const doc = await job.promise;
+        if (!here()) return 0;
+        count = doc.numPages;
+        draw = (nr, width, maxH) => drawPage(doc, nr, width, maxH);
+      }
+      box.innerHTML = Array.from({ length: count }, (_, i) => `<button type="button" class="page" data-n="${i + 1}" aria-label="Side ${i + 1}"><span class="sheet"></span>${count > 1 ? `Side ${i + 1}` : ''}</button>`).join('');
       // Sidene tegnes én om gangen, og først når de er på vei inn på skjermen.
       let queue = Promise.resolve();
       const seen = new IntersectionObserver((list) => list.filter((e) => e.isIntersecting).forEach(({ target }) => {
         seen.unobserve(target);
-        queue = queue.then(async () => { if (here()) target.firstChild.append(await drawPage(doc, Number(target.dataset.n), 240, 480)); }).catch(() => {});
-      }), { root: $('#dlg'), rootMargin: '300px' });
+        queue = queue.then(async () => { if (here()) target.firstChild.append(await draw(Number(target.dataset.n), 240, 480)); }).catch(() => {});
+      }), { root, rootMargin: '300px' });
       box.querySelectorAll('.page').forEach((b) => seen.observe(b));
       box.addEventListener('click', async (e) => {
         const b = e.target.closest('.page');
         if (!b || box.dataset.busy) return;
         box.dataset.busy = '1';
         try {
-          const big = await drawPage(doc, Number(b.dataset.n), 1200, 6000);
+          const big = await draw(Number(b.dataset.n), 1200, 6000);
           if (here()) cropDialog(p.id, big);
-        } catch { delete box.dataset.busy; if (here()) $('#b-msg').textContent = 'Fikk ikke tegnet siden. Prøv en annen.'; }
+        } catch { delete box.dataset.busy; if (here()) msg.textContent = 'Fikk ikke tegnet siden. Prøv en annen.'; }
       });
-    } catch { if (here()) $('#b-msg').textContent = 'Fikk ikke åpnet oppskriften. Sjekk nettet og prøv igjen.'; }
+      return count;
+    } catch { say('Fikk ikke åpnet oppskriften. Sjekk nettet og prøv igjen.'); return 0; }
+  }
+  function pagesDialog(p, x, title = 'Velg en side', text = '', closeText = 'Lukk') {
+    closePdf();
+    dialog(title, `${text ? `<p>${text}</p>` : ''}<p class="pmsg" role="status"></p><div class="pages" id="pages"></div>`, null, '', '', closeText);
+    fillPages($('#pages'), p, x, $('#dlg'));
+  }
+  // Spør rett etter at en oppskrift er lagt inn. Bildet prosjektet har fra før, byttes bare hvis man velger et nytt.
+  function askPhoto(p, x) {
+    if (x.kind === 'fil') {
+      pagesDialog(p, x, p.photo ? 'Vil du bytte prosjektbilde?' : 'Vil du ha et prosjektbilde?',
+        p.photo ? 'Trykk på siden du vil bruke. Hopper du over, beholder du bildet du har.' : 'Trykk på siden du vil bruke fra oppskriften.', 'Hopp over');
+    } else if (!p.photo) {
+      dialog('Vil du ha et prosjektbilde?', '<p>Appen kan hente bildet fra siden du la inn.</p><p id="b-msg" role="alert"></p>', async () => {
+        const msg = $('#b-msg');
+        msg.textContent = 'Henter bildet …';
+        try {
+          const got = await webPhoto(x.url);
+          const photo = await savePhoto(got).catch(() => { throw new Error('bilde'); });
+          if (!msg.isConnected) return false; // hoppet over imens
+          setPhoto(p.id, photo);
+        } catch (e) { msg.textContent = PHOTO_ERR[e.message] || PHOTO_ERR.nett; return false; }
+      }, 'Hent bildet', '', 'Hopp over');
+    }
   }
   function cropDialog(id, canvas) {
     closePdf();
@@ -303,14 +331,20 @@
     $('#crop').append(canvas);
   }
   function photoDialog(p) {
-    const own = p.patterns.filter((x) => x.kind === 'fil').map((x) => `<button type="button" class="line" data-do="pages" data-p="${esc(p.id)}" data-id="${esc(x.id)}"><span>Velg fra oppskriften «${esc(x.name)}»</span></button>`).join('');
+    closePdf();
+    const files = p.patterns.filter((x) => x.kind === 'fil');
+    const own = files.map((x) => `<section class="own"><h3>Velg en side fra «${esc(x.name)}»</h3><p class="pmsg" role="status"></p><div class="pages strip" data-strip="${esc(x.id)}"></div><button type="button" class="btn" data-do="pages" data-p="${esc(p.id)}" data-id="${esc(x.id)}" hidden>Se alle sidene</button></section>`).join('');
     const page = p.photo ? '' : p.patterns.find((x) => x.kind === 'lenke')?.url || '';
-    dialog('Prosjektbilde', `${own ? `<div>${own}</div>` : ''}${photoFields(page)}<p><small>${page ? 'Lenken til oppskriften er fylt inn. ' : ''}Bildet lagres på denne enheten, så det blir værende selv om siden forsvinner.</small></p><p id="b-msg" role="alert"></p>`, async () => {
+    dialog('Prosjektbilde', `${own}${photoFields(page, own ? 'Eller lim' : 'Lim')}<p><small>${page ? 'Lenken til oppskriften er fylt inn. ' : ''}Bildet lagres på denne enheten, så det blir værende selv om siden forsvinner.</small></p><p id="b-msg" role="alert"></p>`, async () => {
       const photo = await photoFromForm();
       if (photo === '') $('#b-msg').textContent = 'Lim inn en lenke eller velg et bilde.';
       if (!photo) return false;
       setPhoto(p.id, photo);
     }, 'Bruk bildet', p.photo ? `<button type="button" class="btn del" data-do="delphoto" data-p="${esc(p.id)}">Fjern bildet</button>` : '');
+    files.forEach(async (x) => {
+      const box = $(`[data-strip="${CSS.escape(x.id)}"]`);
+      if (await fillPages(box, p, x, box) > 3) box.nextElementSibling.hidden = false;
+    });
   }
 
   let thumbsBusy = false, thumbsAgain = false;
@@ -771,9 +805,9 @@
   /* ---------- Dialoger ---------- */
 
   let onSubmit = null;
-  function dialog(title, body, submit, okText = 'Lagre', extra = '') {
+  function dialog(title, body, submit, okText = 'Lagre', extra = '', closeText = submit ? 'Avbryt' : 'Lukk') {
     onSubmit = submit;
-    $('#dlg').innerHTML = `<form method="dialog"><h2 id="dlg-title">${title}</h2>${body}<div class="end">${extra}<button type="button" class="btn" data-do="close">${submit ? 'Avbryt' : 'Lukk'}</button>${submit ? `<button class="btn main">${okText}</button>` : ''}</div></form>`;
+    $('#dlg').innerHTML = `<form method="dialog"><h2 id="dlg-title">${title}</h2>${body}<div class="end">${extra}<button type="button" class="btn" data-do="close">${closeText}</button>${submit ? `<button class="btn main">${okText}</button>` : ''}</div></form>`;
     if (!$('#dlg').open) $('#dlg').showModal();
     // Navnefeltet får fokus også når dialogen byttes ut i en åpen meny, og markøren står sist.
     $('#p-name')?.focus();
@@ -837,7 +871,9 @@
         add.push({ id, kind: 'fil', name: name || file.name.replace(/\.pdf$/i, ''), url: '' });
       }
       // Tilstanden kan være lest inn på nytt mens filen ble lagret, så finn prosjektet igjen.
-      S.projects.find((x) => x.id === p.id)?.patterns.push(...add);
+      const now = S.projects.find((x) => x.id === p.id);
+      now?.patterns.push(...add);
+      if (now) return () => askPhoto(now, add.at(-1)); // filen går foran lenken
     }, 'Legg til');
   }
 
@@ -1085,6 +1121,7 @@
     close();
     save();
     render();
+    if (typeof ok === 'function') ok(); // neste spørsmål
   });
   document.addEventListener('input', (e) => {
     const { g, f, t } = e.target.dataset;
