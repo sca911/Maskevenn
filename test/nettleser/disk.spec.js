@@ -237,6 +237,33 @@ test('en merket fil som tas i bruk igjen, mister merket med en gang', async ({ p
   expect(asked.findIndex((x) => x.endsWith(own.id)), 'før listen skrives').toBeLessThan(asked.findIndex((x) => x.includes('/upload/')));
 });
 
+test('ferdige prosjekter ryddes aldri bort, verken på telefonen eller i Google Disk', async ({ p, site, context }) => {
+  const { disk, tidy } = await tidyPhone(p, site, context);
+  const old = Date.now() - 400 * 864e5;
+  const id = await p.evaluate((used) => {
+    const s = JSON.parse(localStorage.maskevenn), x = s.projects.find((y) => y.patterns.length);
+    Object.assign(x, { name: 'Ferdig genser', done: true, used, count: 180 });
+    localStorage.maskevenn = JSON.stringify(s);
+    return x.patterns[0].id;
+  }, old);
+  // Selv om filen av en eller annen grunn er merket som ubrukt for lenge siden, begge steder.
+  files(disk)[0].file.appProperties.ubrukt = String(old);
+  await p.evaluate(async ([key, at]) => {
+    const db = await new Promise((ok) => { const q = indexedDB.open('maskevenn-trygt'); q.onsuccess = () => ok(q.result); });
+    const t = db.transaction('filer', 'readwrite');
+    t.objectStore('filer').put({ id: 'papirkurv', since: { [key]: at } });
+    await new Promise((ok) => { t.oncomplete = ok; });
+    db.close();
+  }, [id, old]);
+  await tidy();
+  await tidy();
+  expect(files(disk).map((f) => f.file.appProperties)).toEqual([{ slag: 'fil', id }]);
+  expect(saved(lists(disk)[0]).projects.find((x) => x.done)).toMatchObject({ name: 'Ferdig genser', count: 180, patterns: [{ id }] });
+  expect((await stored(p, 'maskevenn')).some((f) => f.id === id)).toBe(true);
+  await p.click('text=Ferdige prosjekter');
+  await expect(p.locator('.card')).toContainText('Ferdig genser');
+});
+
 test('bruddet nett gir ingen halv kopi, og prøves igjen', async ({ p, site, context }) => {
   site.konto.klar = true;
   const disk = await drive(context);
