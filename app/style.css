@@ -177,6 +177,13 @@ summary{min-height:48px;display:list-item;padding-block:11px;cursor:pointer;font
 .thumb img{display:block;width:100%;height:100%;object-fit:cover;object-position:top}
 .thumb svg{width:28px}
 ::file-selector-button{border:0;border-radius:16px;margin-right:12px;padding:4px 14px;background:var(--mid);color:var(--ink);font:inherit;font-weight:500}
+.pages{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+.pages:empty{display:none}
+.page{display:flex;flex-direction:column;align-items:center;gap:6px;border:0;padding:0;background:none;font-size:16px;color:var(--soft)}
+.sheet{display:block;width:100%;aspect-ratio:1/1.414;border-radius:14px;overflow:hidden;background:var(--bg);box-shadow:0 0 0 1px var(--line)}
+.sheet canvas{display:block;width:100%;height:100%;object-fit:cover;object-position:top}
+.crop{aspect-ratio:350/232;border-radius:20px;overflow:hidden auto;overscroll-behavior:contain;background:#fff;box-shadow:0 0 0 1px var(--line)}
+.crop canvas{display:block;width:100%;height:auto}
 input[type=file]{font-size:16px!important;font-weight:400!important;padding:12px 14px!important}
 dialog{width:min(100% - 24px,480px);max-height:calc(100% - 24px);border:0;border-radius:28px;padding:24px 20px 20px;background:var(--card);color:var(--ink);overflow:auto}
 dialog::backdrop{background:#16231b99}

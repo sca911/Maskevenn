@@ -154,21 +154,24 @@
   const thumbId = (id) => `bilde:${id}`;
   const thumbs = new Map(); // id til bildedata, tom tekst når det ikke lot seg lage
   let pdfLib = null;
-  async function pdfPage(data) {
+  async function openPdf(data) {
     pdfLib ??= import('./pdfjs/pdf.js').catch((e) => { pdfLib = null; throw e; });
     const lib = await pdfLib;
     lib.GlobalWorkerOptions.workerSrc = new URL('pdfjs/pdf.worker.js', document.baseURI).href;
-    const job = lib.getDocument({ data: data.slice(0), wasmUrl: new URL('pdfjs/', document.baseURI).href });
-    try {
-      const page = await (await job.promise).getPage(1);
-      const box = page.getViewport({ scale: 1 });
-      const viewport = page.getViewport({ scale: 240 / box.width });
-      const canvas = document.createElement('canvas');
-      canvas.width = 240;
-      canvas.height = Math.min(480, Math.round(viewport.height));
-      await page.render({ canvas, viewport, background: '#fff' }).promise;
-      return canvas;
-    } finally { job.destroy(); }
+    return lib.getDocument({ data: data.slice(0), wasmUrl: new URL('pdfjs/', document.baseURI).href });
+  }
+  async function drawPage(doc, nr, width, maxH) {
+    const page = await doc.getPage(nr);
+    const viewport = page.getViewport({ scale: width / page.getViewport({ scale: 1 }).width });
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = Math.min(maxH, Math.round(viewport.height));
+    await page.render({ canvas, viewport, background: '#fff' }).promise;
+    return canvas;
+  }
+  async function pdfPage(data) {
+    const job = await openPdf(data);
+    try { return await drawPage(await job.promise, 1, 240, 480); } finally { job.destroy(); }
   }
   // Skalerer et bilde til gitt bredde. Høyden kappes nederst hvis den går over maxH.
   async function picture(data, type, width = 240, maxH = 480) {
@@ -187,8 +190,8 @@
 
   /* Prosjektbilder */
   const photos = new Map(); // id til adresse som kan vises, tom tekst når bildet mangler
-  async function savePhoto(file) {
-    const canvas = await picture(await file.arrayBuffer(), file.type, 1200, 1800);
+  const savePhoto = async (file) => storePhoto(await picture(await file.arrayBuffer(), file.type, 1200, 1800));
+  async function storePhoto(canvas) {
     const blob = await new Promise((ok) => canvas.toBlob(ok, 'image/jpeg', 0.85));
     const id = `foto-${uid()}`;
     await putSafe({ id, type: 'image/jpeg', data: await blob.arrayBuffer() });
@@ -245,14 +248,68 @@
       return null;
     }
   }
+  /* Prosjektbilde fra oppskriften: bla i sidene, velg én, og flytt utsnittet. */
+  let pdfJob = null, crop = null;
+  const closePdf = () => { pdfJob?.destroy(); pdfJob = null; };
+  function setPhoto(id, photo) {
+    const p = S.projects.find((x) => x.id === id); // tilstanden kan være lest inn på nytt imens
+    if (p) p.photo = photo;
+  }
+  async function pagesDialog(p, x) {
+    closePdf();
+    dialog('Velg en side', '<p id="b-msg" role="status">Åpner oppskriften …</p><div class="pages" id="pages"></div>', null);
+    const box = $('#pages'), here = () => box.isConnected;
+    let f = null;
+    try { f = await getFile(x.id); } catch { /* meldes under */ }
+    if (!here()) return;
+    if (!f) { $('#b-msg').textContent = 'Filen ligger ikke på denne enheten. Last den opp på nytt.'; return; }
+    try {
+      if (f.type !== 'application/pdf') { cropDialog(p.id, await picture(f.data, f.type, 1200, 6000)); return; }
+      const job = await openPdf(f.data);
+      if (!here()) { job.destroy(); return; }
+      pdfJob = job;
+      const doc = await job.promise;
+      if (!here()) return;
+      $('#b-msg').textContent = '';
+      box.innerHTML = Array.from({ length: doc.numPages }, (_, i) => `<button type="button" class="page" data-n="${i + 1}" aria-label="Side ${i + 1}"><span class="sheet"></span>${i + 1}</button>`).join('');
+      // Sidene tegnes én om gangen, og først når de er på vei inn på skjermen.
+      let queue = Promise.resolve();
+      const seen = new IntersectionObserver((list) => list.filter((e) => e.isIntersecting).forEach(({ target }) => {
+        seen.unobserve(target);
+        queue = queue.then(async () => { if (here()) target.firstChild.append(await drawPage(doc, Number(target.dataset.n), 240, 480)); }).catch(() => {});
+      }), { root: $('#dlg'), rootMargin: '300px' });
+      box.querySelectorAll('.page').forEach((b) => seen.observe(b));
+      box.addEventListener('click', async (e) => {
+        const b = e.target.closest('.page');
+        if (!b || box.dataset.busy) return;
+        box.dataset.busy = '1';
+        try {
+          const big = await drawPage(doc, Number(b.dataset.n), 1200, 6000);
+          if (here()) cropDialog(p.id, big);
+        } catch { delete box.dataset.busy; if (here()) $('#b-msg').textContent = 'Fikk ikke tegnet siden. Prøv en annen.'; }
+      });
+    } catch { if (here()) $('#b-msg').textContent = 'Fikk ikke åpnet oppskriften. Sjekk nettet og prøv igjen.'; }
+  }
+  function cropDialog(id, canvas) {
+    closePdf();
+    crop = canvas;
+    dialog('Velg utsnitt', '<p>Dra siden opp eller ned til bildet ditt vises i rammen.</p><div class="crop" id="crop" tabindex="0" role="group" aria-label="Utsnitt av siden"></div><p id="b-msg" role="alert"></p>', async () => {
+      const box = $('#crop'), scale = crop.width / box.clientWidth, part = document.createElement('canvas');
+      part.width = crop.width;
+      part.height = Math.min(crop.height, Math.round(box.clientHeight * scale));
+      part.getContext('2d').drawImage(crop, 0, -Math.min(Math.round(box.scrollTop * scale), crop.height - part.height));
+      try { setPhoto(id, await storePhoto(part)); } catch { $('#b-msg').textContent = 'Fikk ikke lagret bildet. Det kan være for lite plass på enheten.'; return false; }
+    }, 'Bruk bildet');
+    $('#crop').append(canvas);
+  }
   function photoDialog(p) {
+    const own = p.patterns.filter((x) => x.kind === 'fil').map((x) => `<button type="button" class="line" data-do="pages" data-p="${esc(p.id)}" data-id="${esc(x.id)}"><span>Velg fra oppskriften «${esc(x.name)}»</span></button>`).join('');
     const page = p.photo ? '' : p.patterns.find((x) => x.kind === 'lenke')?.url || '';
-    dialog('Prosjektbilde', `${photoFields(page)}<p><small>${page ? 'Lenken til oppskriften er fylt inn. ' : ''}Bildet lagres på denne enheten, så det blir værende selv om siden forsvinner.</small></p><p id="b-msg" role="alert"></p>`, async () => {
+    dialog('Prosjektbilde', `${own ? `<div>${own}</div>` : ''}${photoFields(page)}<p><small>${page ? 'Lenken til oppskriften er fylt inn. ' : ''}Bildet lagres på denne enheten, så det blir værende selv om siden forsvinner.</small></p><p id="b-msg" role="alert"></p>`, async () => {
       const photo = await photoFromForm();
       if (photo === '') $('#b-msg').textContent = 'Lim inn en lenke eller velg et bilde.';
       if (!photo) return false;
-      const now = S.projects.find((x) => x.id === p.id); // tilstanden kan være lest inn på nytt imens
-      if (now) now.photo = photo;
+      setPhoto(p.id, photo);
     }, 'Bruk bildet', p.photo ? `<button type="button" class="btn del" data-do="delphoto" data-p="${esc(p.id)}">Fjern bildet</button>` : '');
   }
 
@@ -718,11 +775,15 @@
     onSubmit = submit;
     $('#dlg').innerHTML = `<form method="dialog"><h2 id="dlg-title">${title}</h2>${body}<div class="end">${extra}<button type="button" class="btn" data-do="close">${submit ? 'Avbryt' : 'Lukk'}</button>${submit ? `<button class="btn main">${okText}</button>` : ''}</div></form>`;
     if (!$('#dlg').open) $('#dlg').showModal();
+    // Navnefeltet får fokus også når dialogen byttes ut i en åpen meny, og markøren står sist.
+    $('#p-name')?.focus();
+    const first = document.activeElement;
+    if (first?.matches?.('#dlg input') && first.selectionStart !== null) first.setSelectionRange(first.value.length, first.value.length);
     $('#dlg').scrollTop = 0;
     settle();
   }
   const close = () => $('#dlg').close();
-  $('#dlg').addEventListener('close', () => { if (!$('#dlg').open) $('#dlg').innerHTML = ''; settle(); });
+  $('#dlg').addEventListener('close', () => { if (!$('#dlg').open) { $('#dlg').innerHTML = ''; closePdf(); crop = null; } settle(); });
   const inp = (id, label, value, attrs = '') => `<label class="f">${label}<input id="${id}" name="${id}" autocomplete="off" value="${esc(value)}" ${attrs}></label>`;
   const NUM = 'inputmode="numeric" maxlength="5"';
 
@@ -934,6 +995,7 @@
     },
     snooze: () => { S.snooze = Date.now() + 7 * DAY; },
     photo: (b) => { photoDialog(byId(b.dataset.p)); return false; },
+    pages: (b) => { const p = byId(b.dataset.p), x = p.patterns.find((y) => y.id === b.dataset.id); if (x) pagesDialog(p, x); return false; },
     delphoto: (b) => { close(); change('Prosjektbildet er fjernet', () => { byId(b.dataset.p).photo = ''; }); return false; },
     menu: (b) => { menuDialog(byId(b.dataset.p)); return false; },
     nudge: (b) => {
@@ -1073,7 +1135,7 @@
 
   try {
     depth = history.state?.depth || 0;
-    history.replaceState({ depth }, '', location.pathname + location.search);
+    history.scrollRestoration = 'manual'; history.replaceState({ depth }, '', location.pathname + location.search);
   } catch { depth = -1; }
   render();
   awake();
