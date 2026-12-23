@@ -1,0 +1,57 @@
+# Tester appen og laster den opp til maskevenn.scadev.no når noe i app/ endres på main.
+# Hemmeligheter (Settings > Secrets and variables > Actions): FTP_SERVER, FTP_USERNAME, FTP_PASSWORD.
+name: Publiser til maskevenn.scadev.no
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'app/**'
+      - 'test/**'
+      - '.github/workflows/publiser.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publiser
+  cancel-in-progress: false
+
+jobs:
+  publiser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Hent repoet
+        uses: actions/checkout@v4
+
+      - name: Test regnestykkene
+        run: node --test test/*.test.js
+
+      - name: Sett versjon
+        run: |
+          sed -i "s/maskevenn-dev/maskevenn-${GITHUB_SHA::12}/" app/sw.js
+          grep -q "maskevenn-${GITHUB_SHA::12}" app/sw.js
+          echo "${GITHUB_SHA::12}" > app/versjon.txt
+
+      - name: Last opp det som er endret (FTPS)
+        uses: SamKirkland/FTP-Deploy-Action@v4.3.5
+        with:
+          server: ${{ secrets.FTP_SERVER }}
+          username: ${{ secrets.FTP_USERNAME }}
+          password: ${{ secrets.FTP_PASSWORD }}
+          protocol: ftps
+          local-dir: ./app/
+          server-dir: /maskevenn/
+
+      - name: Kontroller at nettsiden har ny versjon
+        run: |
+          lokal=$(cat app/versjon.txt)
+          for i in 1 2 3 4 5 6; do
+            web=$(curl -fsS -H 'Cache-Control: no-cache' "https://maskevenn.scadev.no/versjon.txt?t=$(date +%s)" | tr -d '[:space:]' || true)
+            if [ "$web" = "$lokal" ]; then echo "OK: nettsiden har versjon $lokal"; exit 0; fi
+            sleep 10
+          done
+          echo "Nettsiden svarer versjon '$web', ventet '$lokal'. Sjekk at maskevenn.scadev.no finnes, har https og viser mappa /maskevenn/."
+          exit 1
