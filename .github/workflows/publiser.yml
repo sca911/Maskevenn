@@ -26,13 +26,13 @@ jobs:
       - name: Hent repoet
         uses: actions/checkout@v4
 
-      - name: Test regnestykkene
+      - name: Test regnestykkene og at lagrede data fra alle versjoner overlever
         run: node --test test/*.test.js
 
       - name: Sett versjon
         run: |
-          sed -i "s/maskevenn-dev/maskevenn-${GITHUB_SHA::12}/" app/sw.js
-          grep -q "maskevenn-${GITHUB_SHA::12}" app/sw.js
+          sed -i "s/maskevenn-dev/maskevenn-${GITHUB_SHA::12}/" app/sw.js app/app.js
+          for f in app/sw.js app/app.js; do grep -q "maskevenn-${GITHUB_SHA::12}" "$f"; done
           echo "${GITHUB_SHA::12}" > app/versjon.txt
 
       - name: Last opp det som er endret (FTPS)

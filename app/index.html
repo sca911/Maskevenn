@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <title>Maskevenn</title>
-<meta name="claude:search" content="Norsk strikkeapp med prosjektoversikt, oppskrifter, rundeteller og felleguide. Trykk på strikketøyet for å telle en omgang, og regn ut jevne fellinger for en omgang, en luetopp, et erme eller raglan. Viser strikkede masker i valgt garnfarge under et stort tall.">
-<meta name="description" content="Strikkeprosjekter med oppskrift, rundeteller og felleguide.">
+<meta name="claude:search" content="Norsk strikkeapp med prosjektoversikt, oppskrifter, rundeteller, felleguide, økeguide og strikkefasthet. Trykk på strikketøyet for å telle en omgang, og regn ut jevne fellinger for en omgang, en luetopp, et erme eller raglan. Viser strikkede masker i valgt garnfarge under et stort tall.">
+<meta name="description" content="Strikkeprosjekter med oppskrift, rundeteller, felleguide, økeguide og strikkefasthet.">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#a81e42">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -19,13 +19,14 @@
 <nav aria-label="Hovedmeny">
   <button id="nav-prosjekter" data-do="view" data-v="prosjekter">Prosjekter</button>
   <button id="nav-teller" data-do="view" data-v="teller">Teller</button>
-  <button id="nav-felle" data-do="view" data-v="felle">Felleguide</button>
+  <button id="nav-felle" data-do="view" data-v="felle">Guide</button>
 </nav>
 <div id="toast" role="status"></div>
 <div id="live" class="sr" aria-live="polite"></div>
 <dialog id="dlg" aria-labelledby="dlg-title"></dialog>
 <noscript>Maskevenn trenger JavaScript for å telle.</noscript>
 <script src="felling.js"></script>
+<script src="lager.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

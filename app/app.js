@@ -1,102 +1,37 @@
 'use strict';
 {
   const KEY = 'maskevenn';
-  const YARNS = { tyttebaer: 'Tyttebær', fjord: 'Fjord', gran: 'Gran', lupin: 'Lupin', rust: 'Rust', skifer: 'Skifer' };
-  // Verktøyene som passer til det man strikker. Alle har felletypene i tillegg.
-  const TYPES = {
-    genser: ['Genser', ['jevn', 'form']], lue: ['Lue', ['jevn', 'lue']], votter: ['Votter og sokker', ['jevn', 'lue']],
-    skjerf: ['Skjerf og sjal', ['jevn']], annet: ['Annet', ['jevn', 'lue', 'form']],
-  };
-  const toolsOf = (p) => [...TYPES[p.type][1], 'typer'];
+  const APP = 'maskevenn-dev'; // utrullingen setter inn versjonen
+  const { YARNS, TYPES, uid, int, str, newProject, cleanUrl, clean } = Lager;
+  const toolsOf = (p) => [...TYPES[p.type][1], 'typer', 'oketyper'];
   const $ = (s) => document.querySelector(s);
   const esc = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
   // Som esc, men holder «2 r sm» og «strikk 7» samlet på én linje.
-  const knitText = (s) => esc(s).replace(/2 r sm/g, '2&nbsp;r&nbsp;sm').replace(/strikk (\d)/g, 'strikk&nbsp;$1');
-  const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
-  const int = (v, min, max, or) => {
-    const n = Math.round(Number(String(v ?? '').trim().replace(',', '.') || NaN));
-    return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : or;
-  };
+  const knitText = (s) => esc(s).replace(/2 r sm/g, '2&nbsp;r&nbsp;sm').replace(/øk 1( [HV]\b)?/g, (m) => m.replace(/ /g, '&nbsp;')).replace(/strikk (\d)/g, 'strikk&nbsp;$1');
   const num = (v) => (/^\s*\d+([.,]\d+)?\s*$/.test(v) ? Number(v.replace(',', '.')) : NaN);
-  const str = (v, max) => String(v ?? '').slice(0, max);
 
   /* ---------- Tilstand ---------- */
 
-  const newProject = (name = 'Mitt strikketøy', yarn = 'tyttebaer') =>
-    ({ id: uid(), name, yarn, type: 'annet', flat: false, count: 0, goal: 0, note: '', done: false, used: Date.now(), items: [], plan: null, patterns: [], guide: guideStart() });
-  const guideStart = () => ({
-    tab: 'jevn',
-    jevn: { sts: '100', dec: '12', mode: 'antall', flat: false },
-    lue: { sts: '96', n: '8', rhythm: 'miks' },
-    form: { kind: 'erme', start: '60', end: '44', len: '80', flat: false, cm: '', gauge: '' },
-  });
-
-  function cleanGuide(raw) {
-    const guide = guideStart();
-    for (const k of ['jevn', 'lue', 'form']) {
-      for (const f in guide[k]) {
-        const v = raw?.[k]?.[f];
-        if (typeof v === typeof guide[k][f]) guide[k][f] = typeof v === 'string' ? v.slice(0, 12) : v;
-      }
-    }
-    if (['jevn', 'lue', 'form', 'typer'].includes(raw?.tab)) guide.tab = raw.tab;
-    return guide;
-  }
-  // Bare vanlige nettadresser slipper gjennom, aldri javascript: og lignende.
-  function cleanUrl(v) {
-    const t = String(v ?? '').trim();
-    if (!t) return '';
-    try {
-      const u = new URL(/^[a-z][a-z\d+.-]*:/i.test(t) ? t : `https://${t}`);
-      return ['https:', 'http:'].includes(u.protocol) && u.hostname.includes('.') ? u.href : '';
-    } catch { return ''; }
-  }
-
-  // Alt som leses inn, også sikkerhetskopier, går gjennom her så ødelagte data ikke stopper appen.
-  function clean(raw) {
-    const list = Array.isArray(raw?.projects) ? raw.projects.filter((p) => p && typeof p === 'object') : [];
-    const projects = list.map((p) => ({
-      id: str(p.id, 40) || uid(),
-      name: str(p.name, 60) || 'Uten navn',
-      yarn: Object.hasOwn(YARNS, p.yarn) ? p.yarn : 'tyttebaer',
-      type: Object.hasOwn(TYPES, p.type) ? p.type : 'annet',
-      done: !!p.done,
-      used: int(p.used, 0, 9e15, 0),
-      guide: cleanGuide(p.guide ?? raw.guide), // versjon 1 hadde én felles guide
-      patterns: (Array.isArray(p.patterns) ? p.patterns : []).filter((x) => (x?.kind === 'fil' && x.id) || (x?.kind === 'lenke' && cleanUrl(x.url)))
-        .map((x) => ({ id: str(x.id, 40) || uid(), kind: x.kind, name: str(x.name, 120) || 'Oppskrift', url: x.kind === 'lenke' ? cleanUrl(x.url) : '' })),
-      flat: !!p.flat,
-      count: int(p.count, 0, 99999, 0),
-      goal: int(p.goal, 0, 99999, 0),
-      note: str(p.note, 5000),
-      items: (Array.isArray(p.items) ? p.items : []).filter((i) => ['rapport', 'minne', 'teller'].includes(i?.type)).map((i) => ({
-        id: str(i.id, 40) || uid(), type: i.type, name: str(i.name, 80), every: int(i.every, 1, 9999, 1),
-        from: int(i.from, 1, 99999, 1), times: int(i.times, 0, 9999, 0), count: int(i.count, 0, 99999, 0),
-      })),
-      plan: p.plan && Array.isArray(p.plan.rounds) && p.plan.rounds.length ? {
-        title: str(p.plan.title, 80), at: int(p.plan.at, 0, 99999, 0), start: int(p.plan.start, 1, 9999, 1),
-        rounds: p.plan.rounds.slice(0, 2000).map((r) => ({ dec: int(r?.dec, 0, 9999, 0), sts: int(r?.sts, 0, 9999, 0), text: str(r?.text, 600) })),
-      } : null,
-    }));
-    if (!projects.length) projects.push(newProject());
-    return {
-      v: 2, projects, awake: !!raw?.awake,
-      active: projects.some((p) => p.id === raw?.active) ? raw.active : projects[0].id,
-      view: ['felle', 'teller'].includes(raw?.view) ? raw.view : 'prosjekter',
-    };
-  }
-
   let saveOk = true;
-  let loadedOk = false; // sant bare når det faktisk lå lesbare data her
+  let stored = null; // teksten slik den lå lagret da appen startet
+  let problem = ''; // 'tomt' eller 'skadet' når det ikke lå lesbare data her
   function load() {
     try {
-      const raw = JSON.parse(localStorage.getItem(KEY));
-      loadedOk = Array.isArray(raw?.projects);
-      return clean(raw);
-    } catch {
-      loadedOk = false;
-      return clean(null);
+      stored = localStorage.getItem(KEY);
+    } catch { stored = null; }
+    problem = stored === null ? 'tomt' : '';
+    if (stored !== null) {
+      try {
+        const raw = JSON.parse(stored);
+        if (!Array.isArray(raw?.projects)) throw new Error('mangler prosjekter');
+        return clean(raw);
+      } catch {
+        problem = 'skadet';
+        // Ta vare på det uleselige før noe nytt lagres over det.
+        try { localStorage.setItem(`${KEY}-skadet-${Date.now()}`, stored); } catch { /* fullt lager */ }
+      }
     }
+    return clean(null);
   }
   function save() {
     try {
@@ -114,12 +49,12 @@
 
   let undoState = null;
   let toastTimer;
-  function toast(text, undo) {
+  function toast(text, undo, button = '') {
     undoState = undo || null;
-    $('#toast').innerHTML = `<span>${esc(text)}</span>${undo ? '<button data-do="undo">Angre</button>' : ''}`;
+    $('#toast').innerHTML = `<span>${esc(text)}</span>${undo ? '<button data-do="undo">Angre</button>' : button}`;
     $('#toast').classList.add('on');
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => { $('#toast').classList.remove('on'); undoState = null; }, undo ? 9000 : 5000);
+    toastTimer = setTimeout(() => { $('#toast').classList.remove('on'); undoState = null; }, undo ? 9000 : button ? 30000 : 5000);
   }
   // En ny endring gjør den forrige angremuligheten ugyldig, ellers ville Angre tatt med seg mer enn den lover.
   function dropUndo() {
@@ -138,33 +73,73 @@
 
   /* ---------- Filer: ligger i IndexedDB på enheten ---------- */
 
-  let dbOpen = null;
-  function db() {
-    dbOpen ??= new Promise((ok, no) => {
-      const q = indexedDB.open('maskevenn', 1);
-      q.onupgradeneeded = () => q.result.createObjectStore('filer', { keyPath: 'id' });
-      q.onsuccess = () => ok(q.result);
-      q.onerror = () => no(q.error);
-    }).catch((e) => { dbOpen = null; throw e; });
-    return dbOpen;
+  // Én database per navn, alle med ett lager som heter «filer».
+  function database(name) {
+    let open = null;
+    return async (mode, fn) => {
+      open ??= new Promise((ok, no) => {
+        const q = indexedDB.open(name, 1);
+        q.onupgradeneeded = () => q.result.createObjectStore('filer', { keyPath: 'id' });
+        q.onsuccess = () => ok(q.result);
+        q.onerror = () => no(q.error);
+      }).catch((e) => { open = null; throw e; });
+      const t = (await open).transaction('filer', mode);
+      const q = fn(t.objectStore('filer'));
+      return new Promise((ok, no) => {
+        t.oncomplete = () => ok(q.result);
+        t.onabort = t.onerror = () => no(t.error || q.error);
+      });
+    };
   }
-  async function files(mode, fn) {
-    const t = (await db()).transaction('filer', mode);
-    const q = fn(t.objectStore('filer'));
-    return new Promise((ok, no) => {
-      t.oncomplete = () => ok(q.result);
-      t.onabort = t.onerror = () => no(t.error || q.error);
-    });
-  }
+  const files = database('maskevenn'); // oppskriftsfiler og miniatyrbilder
+  const safe = database('maskevenn-trygt'); // prosjektbilder, automatiske kopier og papirkurv
   const putFile = (f) => files('readwrite', (st) => st.put(f));
   const getFile = (id) => files('readonly', (st) => st.get(id));
+  const putSafe = (f) => safe('readwrite', (st) => st.put(f));
+  const getSafe = (id) => safe('readonly', (st) => st.get(id));
 
-  // Rydder filer ingen prosjekter bruker lenger. Venter til neste oppstart så sletting kan angres,
-  // og lar alt ligge hvis prosjektlisten ikke lot seg lese.
+  /* Automatiske kopier av prosjektlisten: én når appen har fått ny versjon, og ellers én per dag. */
+  const KEEP = 20;
+  const copies = async () => (await safe('readonly', (st) => st.getAll(IDBKeyRange.bound('kopi:', 'kopi;')))).sort((a, b) => b.at - a.at);
+  async function takeCopy(text, force) {
+    const old = await copies();
+    const last = old[0];
+    if (last && (last.text === text || (!force && last.app === APP && new Date(last.at).toDateString() === new Date().toDateString()))) return;
+    const at = Date.now();
+    await putSafe({ id: `kopi:${at}`, at, app: APP, text });
+    for (const c of old.slice(KEEP - 1)) await safe('readwrite', (st) => st.delete(c.id));
+  }
+  async function protect() {
+    if (!problem) return takeCopy(stored);
+    const last = (await copies())[0];
+    if (!last || S.projects.length > 1 || S.projects[0].count || S.projects[0].patterns.length) return;
+    S = clean(JSON.parse(last.text));
+    save();
+    render();
+    toast(`Prosjektene er hentet tilbake fra kopien ${when(last.at)}.`);
+  }
+  const when = (t) => new Date(t).toLocaleString('nb-NO', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' });
+
+  // Papirkurv: en fil slettes først når den har vært ute av bruk i 30 dager og ingen automatisk kopi nevner den.
+  const TRASH_DAYS = 30;
   async function tidyFiles() {
-    if (!loadedOk) return;
-    const inUse = new Set(S.projects.flatMap((p) => p.patterns.flatMap((x) => [x.id, thumbId(x.id)])));
-    for (const id of await files('readonly', (st) => st.getAllKeys())) if (!inUse.has(id)) await files('readwrite', (st) => st.delete(id));
+    if (problem) return;
+    const known = [JSON.stringify(S), undoState || '', ...(await copies()).map((c) => c.text)];
+    const bin = (await getSafe('papirkurv')) || { id: 'papirkurv', since: {} };
+    const since = {};
+    for (const [db, keys] of [[files, await files('readonly', (st) => st.getAllKeys())], [safe, await safe('readonly', (st) => st.getAllKeys())]]) {
+      for (const key of keys) {
+        if (db === safe && !key.startsWith('foto-')) continue;
+        const id = key.replace(/^bilde:/, '');
+        if (known.some((t) => t.includes(JSON.stringify(id)))) continue;
+        since[key] = bin.since[key] || Date.now();
+        if (Date.now() - since[key] > TRASH_DAYS * 864e5) {
+          await db('readwrite', (st) => st.delete(key));
+          delete since[key];
+        }
+      }
+    }
+    await putSafe({ id: 'papirkurv', since });
   }
 
   /* Miniatyrbilder: lages én gang på enheten og ligger ved siden av filen. */
@@ -187,18 +162,56 @@
       return canvas;
     } finally { job.destroy(); }
   }
-  async function picture(data, type) {
+  // Skalerer et bilde til gitt bredde. Høyden kappes nederst hvis den går over maxH.
+  async function picture(data, type, width = 240, maxH = 480) {
     const img = await createImageBitmap(new Blob([data], { type }));
+    const w = Math.min(width, img.width), h = (w * img.height) / img.width;
     const canvas = document.createElement('canvas');
-    canvas.width = 240;
-    canvas.height = Math.max(1, Math.min(480, Math.round((240 * img.height) / img.width)));
+    canvas.width = w;
+    canvas.height = Math.max(1, Math.min(maxH, Math.round(h)));
     const c = canvas.getContext('2d');
     c.fillStyle = '#fff';
     c.fillRect(0, 0, canvas.width, canvas.height);
-    c.drawImage(img, 0, 0, 240, (240 * img.height) / img.width);
+    c.drawImage(img, 0, 0, w, h);
     img.close();
     return canvas;
   }
+
+  /* Prosjektbilder */
+  const photos = new Map(); // id til adresse som kan vises, tom tekst når bildet mangler
+  async function savePhoto(file) {
+    const canvas = await picture(await file.arrayBuffer(), file.type, 1200, 1800);
+    const blob = await new Promise((ok) => canvas.toBlob(ok, 'image/jpeg', 0.85));
+    const id = `foto-${uid()}`;
+    await putSafe({ id, type: 'image/jpeg', data: await blob.arrayBuffer() });
+    return id;
+  }
+  async function showPhotos() {
+    for (const { photo } of S.projects) {
+      if (!photo || photos.has(photo)) continue;
+      photos.set(photo, '');
+      try {
+        const f = await getSafe(photo);
+        if (f) photos.set(photo, URL.createObjectURL(new Blob([f.data], { type: f.type })));
+      } catch { photos.delete(photo); continue; }
+      document.querySelectorAll(`[data-photo="${CSS.escape(photo)}"]`).forEach((e) => { e.src = photos.get(photo); });
+    }
+  }
+  // Velg bilde rett fra oversikten, uten å gå veien om «Endre».
+  function pickPhoto(id) {
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.accept = 'image/*';
+    input.addEventListener('change', async () => {
+      if (!input.files[0]) return;
+      try {
+        const photo = await savePhoto(input.files[0]);
+        change('Prosjektbildet er lagret', () => { const p = S.projects.find((x) => x.id === id); if (p) p.photo = photo; });
+      } catch { toast('Fikk ikke brukt bildet. Prøv et JPG- eller PNG-bilde.'); }
+    });
+    input.click();
+  }
+
   let thumbsBusy = false, thumbsAgain = false;
   async function makeThumbs() {
     if (thumbsBusy) { thumbsAgain = true; return; }
@@ -265,20 +278,84 @@
     const w = words(p), n = nowInfo(p);
     let status = n.plan?.round ? `${p.plan.title}: ${n.plan.k + 1} av ${p.plan.rounds.length}` : p.goal ? `${Math.min(p.count, p.goal)} av ${amount(p.goal, w)}` : TYPES[p.type][0];
     if (p.done) status = 'Ferdig strikket';
-    return `<article class="card" data-yarn="${p.yarn}"><button class="face" data-do="open" data-id="${esc(p.id)}" aria-label="Åpne ${esc(p.name)}, ${amount(p.count, w)} ferdig">
-      <span class="who"><strong>${esc(p.name)}</strong><small>${esc(status)}</small></span><span class="n"><b>${p.count}</b><small>${p.count === 1 ? w.one : w.many}</small></span>
-      <span class="strip">${fabric(p)}</span></button>
+    else if (p.her) status = p.her;
+    return `<article class="card" data-yarn="${p.yarn}"><button class="face${p.photo ? ' pic' : ''}" data-do="open" data-id="${esc(p.id)}" aria-label="Åpne ${esc(p.name)}, ${amount(p.count, w)} ferdig">
+      ${p.photo ? `<img class="photo" data-photo="${esc(p.photo)}" src="${photos.get(p.photo) || 'data:,'}" alt="">` : ''}<span class="who"><strong>${esc(p.name)}</strong><small>${esc(status)}</small></span><span class="n"><b>${p.count}</b><small>${p.count === 1 ? w.one : w.many}</small></span>
+      ${p.photo ? '' : `<span class="strip">${fabric(p)}</span>`}</button>
       ${p.patterns.map(patternRow).join('')}
-      <div class="pat"><button class="btn text" data-do="pattern" data-p="${esc(p.id)}">${p.patterns.length ? 'Legg til mer' : 'Legg til oppskrift'}</button><button class="btn text" data-do="edit" data-p="${esc(p.id)}">Endre</button></div></article>`;
+      <div class="pat"><button class="btn text" data-do="pattern" data-p="${esc(p.id)}">Ny oppskrift</button><button class="btn text" data-do="photo" data-p="${esc(p.id)}">${p.photo ? 'Bytt bilde' : 'Velg bilde'}</button><button class="btn text" data-do="edit" data-p="${esc(p.id)}">Endre</button><button class="btn text" data-do="archive" data-p="${esc(p.id)}">${p.done ? 'Ta ut av arkivet' : 'Arkiver'}</button></div></article>`;
   }
+  const DAY = 864e5;
+  const daysSince = (t) => Math.floor((Date.now() - t) / DAY);
+  // Minner om sikkerhetskopi hver 14. dag, men bare når det er noe å miste.
+  function backupNotice() {
+    const last = S.backupAt || S.since;
+    const worth = S.projects.some((p) => p.count || p.patterns.length || p.photo || p.note);
+    if (!worth || daysSince(last) < 14 || Date.now() < S.snooze) return '';
+    return `<section class="err"><p><strong>Ta en sikkerhetskopi</strong></p><p>${S.backupAt ? `Det er ${daysSince(last)} dager siden sist.` : 'Du har ikke tatt noen ennå.'} Alt ligger bare på denne enheten.</p>
+      <div class="rowx"><button class="btn main" data-do="savefile">Lagre kopi</button><button class="btn" data-do="snooze">Minn meg på det om en uke</button></div></section>`;
+  }
+  const byUsed = (done) => S.projects.filter((p) => p.done === done).sort((a, b) => b.used - a.used);
   function oversikt() {
-    const list = [...S.projects].sort((a, b) => b.used - a.used);
-    const on = list.filter((p) => !p.done), done = list.filter((p) => p.done);
+    const on = byUsed(false), done = byUsed(true).length;
+    const link = (act, name, n = '', extra = '') => `<button class="line" data-do="${act}" ${extra}><span>${name}</span><b>${n}</b></button>`;
     return `<div class="head pad"><h1>Strikkeprosjekter</h1></div>
-      <div class="panel pad"><div class="rowx"><button class="btn main" data-do="newproject">Nytt prosjekt</button><button class="btn" data-do="backup">Sikkerhetskopi</button></div>
+      <div class="panel pad"><div class="rowx"><button class="btn main" data-do="newproject">Nytt prosjekt</button><button class="btn" data-do="view" data-v="fasthet">Strikkefasthet</button></div>${backupNotice()}
       ${on.length ? `<div class="cards">${on.map(card).join('')}</div>` : '<p>Alt er ferdig strikket. Lag et nytt prosjekt når du legger opp igjen.</p>'}
-      ${done.length ? `<h2>Ferdige</h2><div class="cards">${done.map(card).join('')}</div>` : ''}
+      <div>${link('view', 'Arkiv med ferdige prosjekter', done, 'data-v="arkiv"')}${link('trash', 'Papirkurv', S.trash.length)}${link('backup', 'Sikkerhetskopi')}</div>
       ${installed ? '' : `<p><small>Legg Maskevenn på hjemskjermen før du begynner å telle. iPhone: Del, og så «Legg til på Hjem-skjerm» i Safari. Android: menyen i Chrome, og så «Installer app».</small></p>`}</div>`;
+  }
+  const back = '<button class="backto" data-do="view" data-v="prosjekter">Til prosjektene</button>';
+  function arkivView() {
+    const done = byUsed(true);
+    return `<div class="head pad">${back}<h1>Arkiv</h1></div><div class="panel pad">${done.length ? `<div class="cards">${done.map(card).join('')}</div>` : '<p>Arkivet er tomt. Trykk «Arkiver» på et prosjekt når det er ferdig strikket. Alt i prosjektet blir med.</p>'}</div>`;
+  }
+
+  /* ---------- Papirkurv ---------- */
+
+  const TRASH_KEEP = 30;
+  const throwAway = (t) => { S.trash.unshift({ id: uid(), at: Date.now(), ...t }); };
+  function emptyOldTrash() {
+    const keep = S.trash.filter((t) => daysSince(t.at) < TRASH_KEEP);
+    if (keep.length !== S.trash.length) { S.trash = keep; save(); render(); }
+  }
+  function trashDialog() {
+    dialog('Papirkurv', S.trash.length ? `<p>Slettes for godt etter ${TRASH_KEEP} dager.</p><div>${S.trash.map((t) => {
+      const left = Math.max(1, TRASH_KEEP - daysSince(t.at));
+      const name = t.kind === 'prosjekt' ? t.project?.name : t.pattern?.name;
+      return `<div class="pat"><span>${esc(name || 'Ukjent')}<br><small>${t.kind === 'prosjekt' ? 'Prosjekt' : `Oppskrift fra ${esc(t.fromName || 'et prosjekt')}`}, ${left} ${left === 1 ? 'dag' : 'dager'} igjen</small></span>${['prosjekt', 'oppskrift'].includes(t.kind) ? `<button type="button" class="btn" data-do="untrash" data-id="${esc(t.id)}">Hent tilbake</button>` : ''}</div>`;
+    }).join('')}</div>` : '<p>Papirkurven er tom. Slettede prosjekter og oppskrifter havner her i 30 dager.</p>', null);
+  }
+
+  /* ---------- Strikkefasthet: verktøy utenfor prosjektene ---------- */
+
+  const no = (v, d = 1) => v.toLocaleString('nb-NO', { maximumFractionDigits: d });
+  function gaugeResult() {
+    const f = S.fasthet, over = num(f.over) || 10;
+    const want = num(f.onskM), got = (num(f.minM) * 10) / over;
+    const g = Felling.gauge(want, got, num(f.mm));
+    if (g.error) return `<p class="err">${g.error}</p>`;
+    const head = { lik: 'Pinnen passer', større: 'Bytt til større pinne', mindre: 'Bytt til mindre pinne' }[g.dir];
+    const why = { lik: 'Strikkefastheten stemmer med oppskriften.', større: `Du har ${no(got)} masker på 10 cm, og oppskriften vil ha ${no(want)}. Maskene dine er for små.`, mindre: `Du har ${no(got)} masker på 10 cm, og oppskriften vil ha ${no(want)}. Maskene dine er for store.` }[g.dir];
+    const wantO = num(f.onskO), gotO = (num(f.minO) * 10) / over, n = num(f.antall);
+    const rows = [];
+    if (g.dir !== 'lik') rows.push(['Hvis du ikke bytter', `Et plagg på 100 cm blir ${no(100 * g.size, 0)} cm.`]);
+    if (n > 0 && g.dir !== 'lik') rows.push(['Behold pinnen, endre maskene', `Der oppskriften sier ${no(n, 0)} masker, bruker du ${Math.round((n * got) / want)}. Rund av til et tall som går opp i mønsteret.`]);
+    if (wantO > 0 && gotO > 0) rows.push(['Høyden', Math.abs(gotO - wantO) / wantO < 0.02 ? 'Omgangene stemmer.' : `Strikk ${no((10 * gotO) / wantO)} omganger for hver 10 i oppskriften, eller følg målene i cm.`]);
+    return `<div class="res"><div class="big"><p>${head}</p></div><small>${why}</small>${g.needle ? `<p class="needle"><b>${no(g.needle, 2)} mm</b> er et godt sted å begynne.</p>` : ''}${g.dir === 'lik' ? '' : '<small>Strikk en ny prøvelapp. Hvor mye én pinnestørrelse gjør, varierer med garnet og hånden din.</small>'}</div>
+      ${g.far ? '<p class="err">Forskjellen er stor. Garnet kan ha en annen tykkelse enn oppskriften er laget for, og stoffet kan bli for stivt eller for løst selv om målene stemmer.</p>' : ''}
+      ${rows.length ? `<div>${rows.map(([a, b]) => `<div class="fact"><strong>${a}</strong><p>${b}</p></div>`).join('')}</div>` : ''}`;
+  }
+  function fasthetView() {
+    const f = (k, label) => `<label class="f">${label}<input id="t-${k}" data-t="${k}" inputmode="decimal" autocomplete="off" maxlength="6" value="${esc(S.fasthet[k])}"></label>`;
+    return `<div class="head pad">${back}<h1>Strikkefasthet</h1></div><div class="panel pad">
+      <h2>Oppskriften, på 10 cm</h2><div class="grid">${f('onskM', 'Masker')}${f('onskO', 'Omganger, hvis oppgitt')}</div>
+      <h2>Prøvelappen din</h2><div class="grid">${f('minM', 'Masker')}${f('minO', 'Omganger')}${f('over', 'Målt over (cm)')}${f('mm', 'Pinne (mm)')}</div>
+      <div class="grid">${f('antall', 'Masker å legge opp, hvis du vil regne om')}</div>
+      <div id="res" class="panel" style="padding:0">${gaugeResult()}</div>
+      <h2>Slik måler du</h2><ul class="tips"><li>Legg opp flere masker enn du skal telle, og strikk litt mer enn 10 cm.</li>
+        <li>Vask og tørk prøvelappen slik du skal vaske plagget.</li><li>Legg den flatt uten å strekke, og tell midt på, ikke i kantene.</li>
+        <li>Skal plagget strikkes rundt, bør prøvelappen også strikkes rundt.</li><li>Få maskene til å stemme først. Høyden kan du oftest rette ved å strikke flere eller færre omganger.</li></ul></div>`;
   }
 
   /* ---------- Teller ---------- */
@@ -314,10 +391,10 @@
       const round = p.plan.rounds[k];
       if (k >= p.plan.rounds.length) out.plan = { done: true };
       else if (k >= 0) {
-        const next = p.plan.rounds.findIndex((x, j) => j > k && x.dec);
-        out.plan = { k, round, next: next < 0 ? 0 : next - k, before: round.sts + round.dec };
+        const next = p.plan.rounds.findIndex((x, j) => j > k && (x.dec || x.inc));
+        out.plan = { k, round, next: next < 0 ? 0 : next - k, before: round.sts + round.dec - (round.inc || 0) };
         out.text = round.text;
-        out.hit = round.dec > 0;
+        out.hit = round.dec > 0 || round.inc > 0;
       } else out.plan = { wait: true };
     }
     const hits = p.items.filter((i) => i.type === 'minne' && itemInfo(i, r).hit).map((i) => i.name);
@@ -347,15 +424,17 @@
   function nowCard(p, w) {
     const n = nowInfo(p);
     const pl = n.plan;
+    const turn = pl?.round && (pl.round.dec || pl.round.inc);
+    const word = p.plan?.rounds.some((x) => x.inc) ? 'økning' : 'felling';
     let small = `Nå strikker du ${w.one} ${n.r}`;
     let foot = '';
     if (pl?.round) {
       small += `, nr. ${pl.k + 1} av ${p.plan.rounds.length} i «${esc(p.plan.title)}»`;
-      foot = pl.round.dec ? `${pl.before} blir til ${pl.round.sts} masker` : `${pl.round.sts} masker`;
-      if (pl.next) foot += `. Neste felling ${pl.next === 1 ? `på neste ${w.one}` : `om ${pl.next} ${w.many}`}.`;
-      else foot += pl.round.dec ? '. Siste felling i planen.' : '.';
-    } else if (pl?.done) foot = `Felleplanen «${esc(p.plan.title)}» er ferdig, ${p.plan.rounds.at(-1).sts} masker igjen.`;
-    else if (pl?.wait) foot = `Felleplanen starter på ${w.one} ${p.plan.at - p.plan.start + 2}.`;
+      foot = turn ? `${pl.before} blir til ${pl.round.sts} masker` : `${pl.round.sts} masker`;
+      if (pl.next) foot += `. Neste ${word} ${pl.next === 1 ? `på neste ${w.one}` : `om ${pl.next} ${w.many}`}.`;
+      else foot += turn ? `. Siste ${word} i planen.` : '.';
+    } else if (pl?.done) foot = `Planen «${esc(p.plan.title)}» er ferdig, du har ${p.plan.rounds.at(-1).sts} masker.`;
+    else if (pl?.wait) foot = `Planen starter på ${w.one} ${p.plan.at - p.plan.start + 2}.`;
     const goal = p.goal ? `<div class="bar"><i style="width:${Math.min(100, (100 * p.count) / p.goal)}%"></i></div>
       <small>${p.count >= p.goal ? `Målet på ${amount(p.goal, w)} er nådd` : `${p.goal - p.count} igjen til ${p.goal}`}</small>` : '';
     return `<section class="now pad${n.hit ? ' hit' : ''}"><small>${small}</small>
@@ -380,6 +459,11 @@
       ${i.type === 'rapport' && s.pos ? `<output aria-label="${w.one} ${s.pos} av ${i.every}">${s.pos}/${i.every}</output>` : ''}${edit}</div>`;
   }
 
+  function facts(p, w) {
+    const gauge = [p.fastM && `${esc(p.fastM)} masker`, p.fastO && `${esc(p.fastO)} ${w.many}`].filter(Boolean).join(' og ');
+    const list = [['Garn', esc(p.garn)], ['Pinner', esc(p.pinner)], ['Strikkefasthet', gauge && `${gauge} på 10 cm`]].filter(([, v]) => v);
+    return list.length ? `<dl class="facts pad">${list.map(([a, b]) => `<div><dt>${a}</dt><dd>${b}</dd></div>`).join('')}</dl>` : '';
+  }
   const wakeOk = 'wakeLock' in navigator;
   function tellerView() {
     const p = cur(), w = words(p);
@@ -390,22 +474,22 @@
         <b>${p.count}</b><span class="cap">${p.count ? `${p.count === 1 ? w.one : w.many} ferdig` : `Trykk når første ${w.one} er ferdig`}</span><span class="knit">${fabric(p)}</span></button>
       <div class="step3 pad"><button class="btn" data-do="minus" ${p.count ? '' : 'disabled'}>Én tilbake</button>
         <button class="btn" data-do="set">Sett tall</button><button class="btn" data-do="reset" ${p.count ? '' : 'disabled'}>Nullstill</button></div>
-      ${nowCard(p, w)}<section class="pats pad" aria-label="Oppskrift">${p.patterns.map(patternRow).join('')}<div class="pat"><button class="btn text" data-do="pattern">${p.patterns.length ? 'Legg til mer' : 'Legg til oppskrift'}</button></div></section>${p.items.map((i) => itemRow(p, i, w)).join('')}
+      ${nowCard(p, w)}<div class="here pad"><label class="f">Her er jeg i oppskriften<input id="here" data-here maxlength="300" autocomplete="off" placeholder="For eksempel side 3, nederste diagram" value="${esc(p.her)}"></label></div>${facts(p, w)}<section class="pats pad" aria-label="Oppskrift">${p.patterns.map(patternRow).join('')}<div class="pat"><button class="btn text" data-do="pattern">${p.patterns.length ? 'Legg til mer' : 'Legg til oppskrift'}</button></div></section>${p.items.map((i) => itemRow(p, i, w)).join('')}
       <div class="add pad"><button class="btn" data-do="item">Legg til rapport, påminnelse eller teller</button></div>
       ${p.note ? `<div class="note pad">${esc(p.note)}</div>` : ''}`;
   }
 
-  /* ---------- Felleguide ---------- */
+  /* ---------- Felle- og økeguide ---------- */
 
   const field = (g, f, label, mode = 'numeric') => `<label class="f">${label}<input id="g-${g}-${f}" data-g="${g}" data-f="${f}" inputmode="${mode}" autocomplete="off" maxlength="6" value="${esc(cur().guide[g][f])}"></label>`;
   const radios = (g, f, legend, opts) => `<fieldset class="seg"><legend>${legend}</legend>${opts.map(([v, t]) =>
     `<label><input type="radio" name="g-${g}-${f}" id="g-${g}-${f}-${v}" data-g="${g}" data-f="${f}" value="${v}" ${String(cur().guide[g][f]) === String(v) ? 'checked' : ''}><span>${t}</span></label>`).join('')}</fieldset>`;
   const flatPick = (g) => radios(g, 'flat', 'Hvordan strikker du?', [[false, 'Rundt'], [true, 'Fram og tilbake']]);
 
-  function ring(e, flat) {
+  function ring(e, flat, what = 'Fellingene') {
     const dots = e.marks.map((m) => m / e.sts);
     if (flat) {
-      return `<svg class="sil" viewBox="0 0 330 74" role="img" aria-label="Fellingene fordelt på pinnen"><path d="M12 30H318" stroke="var(--yarn-hi)" stroke-width="12" stroke-linecap="round"/>
+      return `<svg class="sil" viewBox="0 0 330 74" role="img" aria-label="${what} fordelt på pinnen"><path d="M12 30H318" stroke="var(--yarn-hi)" stroke-width="12" stroke-linecap="round"/>
         ${dots.map((d) => `<circle cx="${(318 - d * 306).toFixed(1)}" cy="30" r="${e.count > 40 ? 3 : 6}" fill="var(--ink)"/>`).join('')}
         <text x="318" y="64" text-anchor="end" font-size="14">Start</text><text x="12" y="64" font-size="14">Slutt</text></svg>`;
     }
@@ -415,7 +499,7 @@
       const [x, y] = xy((a + dots[i]) / 2, 146);
       return `<text x="${x}" y="${Number(y) + 5}" text-anchor="middle" font-size="14">${g}</text>`;
     }).join('') : '';
-    return `<svg class="ring" viewBox="0 0 330 330" role="img" aria-label="Fellingene fordelt rundt omgangen"><circle cx="165" cy="165" r="118" fill="none" stroke="var(--yarn-hi)" stroke-width="14"/>
+    return `<svg class="ring" viewBox="0 0 330 330" role="img" aria-label="${what} fordelt rundt omgangen"><circle cx="165" cy="165" r="118" fill="none" stroke="var(--yarn-hi)" stroke-width="14"/>
       ${dots.map((d) => { const [x, y] = xy(d, 118); return `<circle cx="${x}" cy="${y}" r="${e.count > 40 ? 3 : 7}" fill="var(--ink)"/>`; }).join('')}
       <path d="M165 34V62" stroke="var(--ink)" stroke-width="3"/><text x="165" y="82" text-anchor="middle" font-size="14">Start</text>
       <text x="165" y="172" text-anchor="middle" font-size="42" font-weight="700">${e.after}</text><text x="165" y="196" text-anchor="middle" font-size="15">masker etterpå</text></svg>`;
@@ -423,20 +507,22 @@
 
   // Omrisset av arbeidet: bredden er maskene, mørke striper er felleomganger.
   function silhouette(rounds, start) {
+    const widest = Math.max(start, rounds.at(-1).sts);
     const n = rounds.length, h = Math.min(9, Math.max(1.6, 210 / n)), H = h * n;
     return `<svg class="sil" viewBox="0 0 330 ${(H + 44).toFixed(1)}" role="img" aria-label="Omriss av fellingen, fra ${start} til ${rounds.at(-1).sts} masker">
-      ${rounds.map((r, i) => { const wd = (300 * (r.sts + r.dec)) / start; return `<rect x="${(165 - wd / 2).toFixed(1)}" y="${(20 + H - (i + 1) * h).toFixed(1)}" width="${wd.toFixed(1)}" height="${(h * (h > 3 ? 0.82 : 1)).toFixed(2)}" fill="var(--${r.dec ? 'ink' : 'yarn-hi'})"/>`; }).join('')}
+      ${rounds.map((r, i) => { const wd = (300 * (r.sts + r.dec - (r.inc || 0))) / widest; return `<rect x="${(165 - wd / 2).toFixed(1)}" y="${(20 + H - (i + 1) * h).toFixed(1)}" width="${wd.toFixed(1)}" height="${(h * (h > 3 ? 0.82 : 1)).toFixed(2)}" fill="var(--${r.dec || r.inc ? 'ink' : 'yarn-hi'})"/>`; }).join('')}
       <text x="165" y="14" text-anchor="middle" font-size="14">${rounds.at(-1).sts} masker</text><text x="165" y="${(H + 38).toFixed(1)}" text-anchor="middle" font-size="14">${start} masker</text></svg>`;
   }
 
+  const turn = (r) => r.dec || r.inc;
   const planList = (rounds, w, at = -1) => {
     const out = [];
     rounds.forEach((r, i) => {
       const last = out.at(-1);
-      if (!r.dec && last && !last.r.dec) last.b = i;
+      if (!turn(r) && last && !turn(last.r)) last.b = i;
       else out.push({ r, a: i, b: i });
     });
-    return `<ol class="steps">${out.map(({ r, a, b }) => `<li class="${r.dec ? 'd' : ''}" ${at >= a && at <= b ? 'aria-current="step"' : ''}><span>${w.one[0].toUpperCase() + w.one.slice(1)} ${a + 1}${b > a ? `–${b + 1}` : ''}</span><b>${knitText(r.text)}${at >= a && at <= b ? ' (her er du)' : ''}</b><span>${r.sts} m</span></li>`).join('')}</ol>`;
+    return `<ol class="steps">${out.map(({ r, a, b }) => `<li class="${turn(r) ? 'd' : ''}" ${at >= a && at <= b ? 'aria-current="step"' : ''}><span>${w.one[0].toUpperCase() + w.one.slice(1)} ${a + 1}${b > a ? `–${b + 1}` : ''}</span><b>${knitText(r.text)}${at >= a && at <= b ? ' (her er du)' : ''}</b><span>${r.sts} m</span></li>`).join('')}</ol>`;
   };
 
   let offer = null; // planen «Følg i telleren» legger inn
@@ -452,6 +538,14 @@
       offer = { title: `Fell ${e.count} jevnt`, flat: g.flat, rounds: [{ dec: e.count, sts: e.after, text: e.lines.join(', ') }] };
       return `<div class="res"><div class="big">${e.lines.map((l) => `<p>${knitText(l)}</p>`).join('')}</div><small>${e.sts} masker blir til ${e.after}.</small><br>${follow()}</div>${ring(e, g.flat)}`;
     }
+    if (t === 'okejevn') {
+      const add = g.mode === 'antall' ? n(g.inc) : n(g.inc) - n(g.sts);
+      if (g.mode === 'til' && add <= 0) return '<p class="err">Masker etterpå må være flere enn masker nå.</p>';
+      const e = Felling.increase(n(g.sts), add, g.flat);
+      if (e.error) return `<p class="err">${e.error}</p>`;
+      offer = { title: `Øk ${e.count} jevnt`, flat: g.flat, rounds: [{ dec: 0, inc: e.count, sts: e.after, text: e.lines.join(', ') }] };
+      return `<div class="res"><div class="big">${e.lines.map((l) => `<p>${knitText(l)}</p>`).join('')}</div><small>${e.sts} masker blir til ${e.after}.</small><br>${follow()}</div>${ring(e, g.flat, 'Økningene')}`;
+    }
     if (t === 'lue') {
       const c = Felling.crown(n(g.sts), n(g.n), g.rhythm);
       if (c.error) return `<p class="err">${c.error}</p>`;
@@ -460,15 +554,16 @@
         <small>${c.rest ? `${c.start} går ikke opp i ${c.per}, så første omgang jevner ut med ${c.rest} ekstra. ` : ''}Til slutt klipper du tråden, trekker den gjennom de ${c.end} siste maskene og strammer.</small><br>${follow()}</div>
         ${silhouette(c.rounds, c.start)}${planList(c.rounds, words({}))}`;
     }
-    const f = Felling.shape(n(g.start), n(g.end), n(g.len), g.kind, g.flat);
+    const up = t === 'okeform', verb = up ? 'Øk' : 'Fell';
+    const f = Felling.shape(n(g.start), n(g.end), n(g.len), g.kind, g.flat, up);
     const w = words(g);
     if (f.error) {
-      return `<div class="err"><p>${f.error}</p>${f.suggest?.length ? `<div class="rowx" style="margin-top:10px">${f.suggest.map((s) => `<button class="btn" data-do="suggest" data-v="${s}">Fell til ${s}</button>`).join('')}</div>` : ''}</div>`;
+      return `<div class="err"><p>${f.error}</p>${f.suggest?.length ? `<div class="rowx" style="margin-top:10px">${f.suggest.map((s) => `<button class="btn" data-do="suggest" data-v="${s}">${verb} til ${s}</button>`).join('')}</div>` : ''}</div>`;
     }
-    offer = { title: g.kind === 'erme' ? 'Ermefelling' : 'Raglan', flat: g.flat, rounds: f.rounds };
-    const every = f.decRounds === 1 ? `Fell én gang` : f.max === 1 ? `Fell på hver ${w.one}` : `Fell hver ${f.min === f.max ? f.min : `${f.min}. til ${f.max}`}. ${w.one}`;
-    return `<div class="res"><div class="big"><p>${every}${f.decRounds > 1 ? `, ${f.decRounds} ganger` : ''}</p></div>
-      <small>${f.per} masker hver gang, fra ${f.start} til ${f.end}. ${g.flat ? 'Alle fellinger havner på rettsiden når første pinne er fra retten.' : ''}</small><br>${follow()}</div>
+    offer = { title: g.kind === 'raglan' ? 'Raglan' : up ? 'Økning i sidene' : 'Ermefelling', flat: g.flat, rounds: f.rounds };
+    const every = f.turns === 1 ? `${verb} én gang` : f.max === 1 ? `${verb} på hver ${w.one}` : `${verb} hver ${f.min === f.max ? f.min : `${f.min}. til ${f.max}`}. ${w.one}`;
+    return `<div class="res"><div class="big"><p>${every}${f.turns > 1 ? `, ${f.turns} ganger` : ''}</p></div>
+      <small>${f.per} masker hver gang, fra ${f.start} til ${f.end}. ${g.flat ? 'Alt havner på rettsiden når første pinne er fra retten.' : ''}</small><br>${follow()}</div>
       ${silhouette(f.rounds, f.start)}${planList(f.rounds, w)}`;
   }
 
@@ -497,23 +592,48 @@
       <li>Hold deg til samme felletype i samme linje hele veien.</li>
       <li>Stram tråden lett på masken etter fellingen, så blir det ikke hull eller slark.</li></ul>`;
 
+  // Den nye masken er lys. Den heller den veien økningen gjør.
+  const grow = (kind) => {
+    const v = (x, y, c = '--yarn-hi') => `<path d="M${x} ${y}l10 20M${x + 20} ${y}l-10 20" stroke="var(${c})"/>`;
+    const mid = { h: '<path d="M64 40L48 88" stroke="#fff"/>', v: '<path d="M48 40L64 88" stroke="#fff"/>', o: '<circle cx="56" cy="64" r="11" stroke="#fff"/>', k: '<path d="M46 40l10 20 10-20M46 76H66" stroke="#fff"/>' }[kind];
+    return `<svg viewBox="0 0 112 128" aria-hidden="true"><g fill="none" stroke-width="8" stroke-linecap="round">${[10, 34, 58, 82].map((x) => v(x, 100)).join('')}${[10, 82].map((x) => v(x, 70) + v(x, 40)).join('')}${mid}${[2, 24, 46, 68, 90].map((x) => v(x, 10)).join('')}</g></svg>`;
+  };
+  const GROW = [
+    ['h', 'Løftet økning mot høyre (øk 1 H)', 'Heller mot høyre. Nesten usynlig.', 'Løft tråden mellom to masker opp på venstre pinne bakfra. Strikk den rett i den fremste løkken.'],
+    ['v', 'Løftet økning mot venstre (øk 1 V)', 'Heller mot venstre. Nesten usynlig.', 'Løft tråden mellom to masker opp på venstre pinne forfra. Strikk den vridd rett, i den bakerste løkken.'],
+    ['o', 'Kast', 'Lager et pyntehull.', 'Legg tråden over høyre pinne mellom to masker. Strikk kastet vridd på neste omgang hvis du ikke vil ha hull.'],
+    ['k', 'Foran og bak i samme maske', 'Lager en liten strek som ligner en vrangmaske.', 'Strikk masken rett uten å slippe den av pinnen. Strikk den så en gang til i den bakerste løkken.'],
+  ];
+  const oketyper = () => `${GROW.map(([k, name, way, how]) => `<div class="tech">${grow(k)}<div><h3>${name}</h3><p>${way}</p><p>${how}</p></div></div>`).join('')}
+    <h2>Slik blir linjen pen</h2><ul class="tips">
+      <li>Bruk et par som speiler hverandre: øk mot høyre før merket og mot venstre etter merket.</li>
+      <li>La én rett maske stå mellom økningen og merket.</li>
+      <li>Blir det hull ved en løftet økning, har du trolig strikket i feil løkke. Den skal vris.</li></ul>`;
+
   const topName = () => (cur().type === 'votter' ? 'Rund topp' : 'Luetopp');
   function felleView() {
-    const g = cur().guide, t = g.tab;
-    const tabs = [['jevn', 'Jevnt'], ['lue', topName()], ['form', 'Erme, raglan'], ['typer', 'Typer']].filter(([v]) => toolsOf(cur()).includes(v));
+    const g = cur().guide, t = g.tab, up = t.startsWith('oke');
+    const all = up ? [['okejevn', 'Jevnt'], ['okeform', 'Sider, raglan'], ['oketyper', 'Typer']] : [['jevn', 'Jevnt'], ['lue', topName()], ['form', 'Erme, raglan'], ['typer', 'Typer']];
+    const tabs = all.filter(([v]) => toolsOf(cur()).includes(v));
+    const even = (k, f, verb) => `${radios(k, 'mode', 'Hva vet du?', [['antall', `Hvor mange jeg skal ${verb}`], ['til', 'Hvor mange jeg skal ende på']])}
+        <div class="grid">${field(k, 'sts', 'Masker nå')}${field(k, f, g[k].mode === 'antall' ? `Masker å ${verb}` : 'Masker etterpå')}</div>${flatPick(k)}`;
+    const form = (k) => `${radios(k, 'kind', 'Hva former du?', [['erme', up ? 'Sider, 2 per gang' : 'Erme, 2 per gang'], ['raglan', 'Raglan, 8 per gang']])}${flatPick(k)}
+        <div class="grid">${field(k, 'start', 'Masker nå')}${field(k, 'end', 'Masker til slutt')}${field(k, 'len', `${g[k].flat ? 'Pinner' : 'Omganger'} å fordele på`)}</div>
+        <details ${g[k].cm || g[k].gauge ? 'open' : ''}><summary>Regn om fra centimeter</summary><div class="grid" style="margin-top:10px">${field(k, 'cm', 'Lengde i cm', 'decimal')}${field(k, 'gauge', `${g[k].flat ? 'Pinner' : 'Omganger'} på 10 cm`, 'decimal')}</div></details>`;
     const inputs = {
-      jevn: () => `${radios('jevn', 'mode', 'Hva vet du?', [['antall', 'Hvor mange jeg skal felle'], ['til', 'Hvor mange jeg skal ende på']])}
-        <div class="grid">${field('jevn', 'sts', 'Masker nå')}${field('jevn', 'dec', g.jevn.mode === 'antall' ? 'Masker å felle' : 'Masker etterpå')}</div>${flatPick('jevn')}`,
+      jevn: () => even('jevn', 'dec', 'felle'),
+      okejevn: () => even('okejevn', 'inc', 'øke'),
       lue: () => `<div class="grid">${field('lue', 'sts', 'Masker nå')}${field('lue', 'n', 'Felt rundt toppen')}</div>
         ${radios('lue', 'rhythm', 'Hvor ofte vil du felle?', [['annen', 'Annenhver omgang'], ['miks', 'Annenhver, så hver'], ['hver', 'Hver omgang']])}
         <p>Annenhver gir den høyeste toppen, hver omgang den korteste. 8 felt er vanlig.</p>`,
-      form: () => `${radios('form', 'kind', 'Hva former du?', [['erme', 'Erme, 2 per gang'], ['raglan', 'Raglan, 8 per gang']])}${flatPick('form')}
-        <div class="grid">${field('form', 'start', 'Masker nå')}${field('form', 'end', 'Masker til slutt')}${field('form', 'len', `${g.form.flat ? 'Pinner' : 'Omganger'} å fordele på`)}</div>
-        <details ${g.form.cm || g.form.gauge ? 'open' : ''}><summary>Regn om fra centimeter</summary><div class="grid" style="margin-top:10px">${field('form', 'cm', 'Lengde i cm', 'decimal')}${field('form', 'gauge', `${g.form.flat ? 'Pinner' : 'Omganger'} på 10 cm`, 'decimal')}</div></details>`,
+      form: () => form('form'),
+      okeform: () => form('okeform'),
     };
-    return `<div class="head pad"><h1>Felleguide</h1><p class="sub">${esc(cur().name)}, ${TYPES[cur().type][0].toLowerCase()} <button data-do="edit">Endre type</button></p><div class="tabs" role="tablist">${tabs.map(([v, n]) => `<button role="tab" id="t-${v}" data-do="tab" data-v="${v}" aria-selected="${v === t}">${n}</button>`).join('')}</div></div>
-      <div class="panel pad" role="tabpanel" aria-labelledby="t-${t}">${t === 'typer' ? typer() : `${inputs[t]()}<div id="res" class="panel" style="padding:0">${result()}</div>
-        <p><small>m = maske, 2 r sm = 2 rett sammen. «Strikk» betyr å følge mønsteret du har.</small></p>`}</div>`;
+    return `<div class="head pad"><h1>${up ? 'Økeguide' : 'Felleguide'}</h1><p class="sub">${esc(cur().name)}, ${TYPES[cur().type][0].toLowerCase()} <button data-do="edit">Endre type</button></p>
+      <div class="rowx dir"><button class="quiet" data-do="tab" data-v="jevn" id="d-felle" aria-pressed="${!up}">Felle</button><button class="quiet" data-do="tab" data-v="okejevn" id="d-oke" aria-pressed="${up}">Øke</button></div>
+      <div class="tabs" role="tablist">${tabs.map(([v, n]) => `<button role="tab" id="t-${v}" data-do="tab" data-v="${v}" aria-selected="${v === t}">${n}</button>`).join('')}</div></div>
+      <div class="panel pad" role="tabpanel" aria-labelledby="t-${t}">${t === 'typer' ? typer() : t === 'oketyper' ? oketyper() : `${inputs[t]()}<div id="res" class="panel" style="padding:0">${result()}</div>
+        <p><small>m = maske, ${up ? 'øk 1 H og øk 1 V = økning som heller mot høyre og venstre, se Typer' : '2 r sm = 2 rett sammen'}. «Strikk» betyr å følge mønsteret du har.</small></p>`}</div>`;
   }
 
   /* ---------- Dialoger ---------- */
@@ -536,10 +656,18 @@
       <fieldset class="seg sw"><legend>Garnfarge</legend>${Object.entries(YARNS).map(([k, n]) => `<label data-yarn="${k}"><input type="radio" name="p-yarn" value="${k}" aria-label="${n}" ${k === p.yarn ? 'checked' : ''}><span></span></label>`).join('')}</fieldset>
       <fieldset class="seg"><legend>Hva strikker du?</legend>${Object.entries(TYPES).map(([k, [n]]) => `<label><input type="radio" name="p-type" value="${k}" ${k === p.type ? 'checked' : ''}><span>${n}</span></label>`).join('')}</fieldset>
       <fieldset class="seg"><legend>Hva teller du?</legend><label><input type="radio" name="p-flat" value="" ${p.flat ? '' : 'checked'}><span>Omganger, strikker rundt</span></label><label><input type="radio" name="p-flat" value="1" ${p.flat ? 'checked' : ''}><span>Pinner, fram og tilbake</span></label></fieldset>
-      ${inp('p-goal', 'Mål, hvis du har et', p.goal || '', NUM)}<label class="f">Notater<textarea id="p-note" name="p-note" maxlength="5000" placeholder="Garn, pinner, størrelse">${esc(p.note)}</textarea></label>
-      ${isNew ? '' : `<fieldset class="seg"><legend>Status</legend><label><input type="radio" name="p-done" value="" ${p.done ? '' : 'checked'}><span>På pinnene</span></label><label><input type="radio" name="p-done" value="1" ${p.done ? 'checked' : ''}><span>Ferdig strikket</span></label></fieldset>`}`,
-    (d) => {
-      Object.assign(p, { name: d.get('p-name').trim() || 'Uten navn', yarn: d.get('p-yarn'), type: d.get('p-type'), done: !!d.get('p-done'), flat: !!d.get('p-flat'), goal: int(d.get('p-goal'), 0, 99999, 0), note: d.get('p-note') });
+      ${inp('p-goal', 'Mål, hvis du har et', p.goal || '', NUM)}<label class="f">Notater<textarea id="p-note" name="p-note" maxlength="5000" placeholder="Størrelse, endringer, tips til neste gang">${esc(p.note)}</textarea></label>
+      <details ${p.garn || p.pinner || p.fastM || p.fastO ? 'open' : ''}><summary>Garn, pinner og strikkefasthet</summary><div class="grid" style="margin-top:10px">${inp('p-garn', 'Garn', p.garn, 'maxlength="120"')}${inp('p-pinner', 'Pinner', p.pinner, 'maxlength="60" placeholder="4 mm rundpinne"')}
+        ${inp('p-fastM', 'Masker på 10 cm', p.fastM, 'inputmode="decimal" maxlength="6"')}${inp('p-fastO', 'Omganger på 10 cm', p.fastO, 'inputmode="decimal" maxlength="6"')}</div></details>
+      ${isNew ? '<label class="f">Prosjektbilde, hvis du vil<input id="p-photo" type="file" accept="image/*"></label><p id="b-msg" role="alert"></p>' : p.photo ? '<fieldset class="seg"><legend>Prosjektbilde</legend><label><input type="radio" name="p-keep" value="1" checked><span>Behold</span></label><label><input type="radio" name="p-keep" value=""><span>Fjern</span></label></fieldset>' : ''}
+      ${isNew ? '' : `<fieldset class="seg"><legend>Status</legend><label><input type="radio" name="p-done" value="" ${p.done ? '' : 'checked'}><span>På pinnene</span></label><label><input type="radio" name="p-done" value="1" ${p.done ? 'checked' : ''}><span>Ferdig, i arkivet</span></label></fieldset>`}`,
+    async (d) => {
+      const file = $('#p-photo')?.files[0];
+      if (file) {
+        try { p.photo = await savePhoto(file); } catch { $('#b-msg').textContent = 'Fikk ikke brukt bildet. Prøv et JPG- eller PNG-bilde.'; return false; }
+      } else if (d.has('p-keep') && !d.get('p-keep')) p.photo = '';
+      Object.assign(p, { name: d.get('p-name').trim() || 'Uten navn', yarn: d.get('p-yarn'), type: d.get('p-type'), done: !!d.get('p-done'), flat: !!d.get('p-flat'), goal: int(d.get('p-goal'), 0, 99999, 0), note: d.get('p-note'), garn: d.get('p-garn').trim(), pinner: d.get('p-pinner').trim(), fastM: d.get('p-fastM').trim(), fastO: d.get('p-fastO').trim() });
+      for (const k of ['form', 'okeform']) if (!p.guide[k].gauge) p.guide[k].gauge = p.fastO;
       if (!toolsOf(p).includes(p.guide.tab)) p.guide.tab = 'jevn';
       if (isNew) { S.projects.push(p); S.active = p.id; go('teller'); }
     }, isNew ? 'Lag prosjekt' : 'Lagre', isNew ? '' : `<button type="button" class="btn del" data-do="delproject" data-id="${esc(p.id)}">Slett</button>`);
@@ -603,29 +731,46 @@
   const backupText = () => JSON.stringify(S);
   async function backupFile() {
     const out = [];
-    for (const x of S.projects.flatMap((p) => p.patterns)) {
-      const f = x.kind === 'fil' && await getFile(x.id);
-      if (!f) continue;
+    const add = async (f) => {
+      if (!f) return;
       const url = await new Promise((ok, no) => { const rd = new FileReader(); rd.onload = () => ok(rd.result); rd.onerror = no; rd.readAsDataURL(new Blob([f.data])); });
-      out.push({ id: f.id, name: f.name, type: f.type, base64: url.slice(url.indexOf(',') + 1) });
+      out.push({ id: f.id, name: f.name || '', type: f.type, base64: url.slice(url.indexOf(',') + 1) });
+    };
+    for (const p of [...S.projects, ...S.trash.map((t) => t.project || { patterns: t.pattern ? [t.pattern] : [] })]) {
+      if (p.photo) await add(await getSafe(p.photo));
+      for (const x of p.patterns) if (x.kind === 'fil') await add(await getFile(x.id));
     }
     return new Blob([JSON.stringify({ ...S, files: out })], { type: 'application/json' });
   }
   async function putBackupFiles(list) {
     for (const f of Array.isArray(list) ? list : []) {
       if (typeof f?.base64 !== 'string' || !f.id || !/^(application\/pdf|image\/[\w.+-]+)$/.test(f.type)) continue;
-      await putFile({ id: str(f.id, 40), name: str(f.name, 200) || 'oppskrift.pdf', type: f.type, data: Uint8Array.from(atob(f.base64), (c) => c.charCodeAt(0)).buffer });
+      const id = str(f.id, 40);
+      const put = id.startsWith('foto-') ? putSafe : putFile;
+      await put({ id, name: str(f.name, 200) || 'oppskrift.pdf', type: f.type, data: Uint8Array.from(atob(f.base64), (c) => c.charCodeAt(0)).buffer });
+      photos.delete(id);
+      thumbs.delete(id);
     }
   }
   let picked = '';
   function backupDialog() {
     picked = '';
-    dialog('Sikkerhetskopi', `<p>Alt ligger bare på denne enheten. Lagre en kopi hvis du skal bytte telefon. Filen tar med PDF-ene, teksten gjør det ikke.</p>
+    dialog('Sikkerhetskopi', `<p>Alt ligger bare på denne enheten. Lagre en kopi hvis du skal bytte telefon. Filen tar med PDF-er og bilder, teksten gjør det ikke.</p><p id="b-safe"></p>
       <div class="rowx"><button type="button" class="btn main" data-do="savefile">Lagre fil</button><button type="button" class="btn" data-do="copy">Kopier som tekst</button></div>
       <label class="f">Hent inn fra fil<input id="b-file" type="file" accept="application/json,.json,.txt"></label>
-      <label class="f">Eller lim inn teksten her<textarea id="b-text" name="b-text"></textarea></label><p id="b-msg" role="alert"></p>`, null, '',
+      <label class="f">Eller lim inn teksten her<textarea id="b-text" name="b-text"></textarea></label><p id="b-msg" role="alert"></p><div id="b-auto"></div>`, null, '',
     '<button type="button" class="btn" data-do="restore">Hent inn</button>');
     $('#b-file').addEventListener('change', async (e) => { picked = (await e.target.files[0]?.text()) ?? ''; });
+    navigator.storage?.persisted?.().then((on) => {
+      if ($('#b-safe')) $('#b-safe').textContent = on ? 'Telefonen har lovet å ikke rydde bort dataene.' : 'Nettleseren kan rydde bort dataene hvis telefonen blir full. Installer appen for bedre beskyttelse.';
+    }).catch(() => {});
+    copies().then((list) => {
+      if (!list.length || !$('#b-auto')) return;
+      $('#b-auto').innerHTML = `<h2>Automatiske kopier</h2><p>Lages når appen får ny versjon, og ellers hver dag du bruker den.</p>${list.map((c) => {
+        const n = clean(JSON.parse(c.text)).projects.length;
+        return `<div class="pat"><span>${when(c.at)}<br><small>${n} ${n === 1 ? 'prosjekt' : 'prosjekter'}</small></span><button type="button" class="btn" data-do="recover" data-id="${esc(c.id)}">Hent</button></div>`;
+      }).join('')}`;
+    }).catch(() => {});
   }
 
   /* ---------- Skjermlås ---------- */
@@ -682,24 +827,39 @@
       awake().then((ok) => { if (ok === false) { S.awake = false; save(); render(); toast('Enheten lot oss ikke holde skjermen på. Strømsparing kan være grunnen.'); } });
     },
     edit: (b) => { projectDialog(byId(b.dataset.p)); return false; },
+    archive: (b) => { const p = byId(b.dataset.p); change(p.done ? 'Tilbake i oversikten' : 'Flyttet til arkivet', () => { p.done = !p.done; }); return false; },
+    trash: () => { trashDialog(); return false; },
+    untrash: (b) => {
+      const t = S.trash.find((x) => x.id === b.dataset.id);
+      if (!t) return false;
+      close();
+      const home = t.kind === 'oppskrift' && (S.projects.find((p) => p.id === t.from) || cur());
+      change(home ? `Oppskriften er tilbake i «${home.name}»` : `«${t.project.name}» er hentet tilbake`, () => {
+        S.trash = S.trash.filter((x) => x !== t);
+        if (home) home.patterns.push(t.pattern); else S.projects.push(t.project);
+      });
+      return false;
+    },
+    snooze: () => { S.snooze = Date.now() + 7 * DAY; },
+    photo: (b) => { pickPhoto(b.dataset.p); return false; },
     pattern: (b) => { patternDialog(byId(b.dataset.p)); return false; },
-    delpattern: (b) => { const has = (p) => p.patterns.some((x) => x.id === b.dataset.id); change('Oppskriften er slettet', () => { const p = S.projects.find(has); if (p) p.patterns = p.patterns.filter((x) => x.id !== b.dataset.id); }); return false; },
+    delpattern: (b) => { const has = (p) => p.patterns.some((x) => x.id === b.dataset.id); change('Oppskriften ligger i papirkurven', () => { const p = S.projects.find(has); if (!p) return; throwAway({ kind: 'oppskrift', pattern: p.patterns.find((x) => x.id === b.dataset.id), from: p.id, fromName: p.name }); p.patterns = p.patterns.filter((x) => x.id !== b.dataset.id); }); return false; },
     file: (b) => { openFile(b.dataset.id, b.dataset.how); return false; },
     newproject: () => { projectDialog(); return false; },
     open: (b) => { S.active = b.dataset.id; cur().used = Date.now(); go('teller'); },
     delproject: (b) => {
       const p = byId(b.dataset.id);
       close();
-      change(`«${p.name}» er slettet`, () => { S = clean({ ...S, projects: S.projects.filter((x) => x !== p) }); });
+      change(`«${p.name}» ligger i papirkurven`, () => { throwAway({ kind: 'prosjekt', project: p }); S = clean({ ...S, projects: S.projects.filter((x) => x !== p) }); });
       return false;
     },
     item: (b) => { itemDialog(cur().items.find((i) => i.id === b.dataset.id)); return false; },
     delitem: (b) => { const p = cur(); close(); change('Slettet', () => { p.items = p.items.filter((i) => i.id !== b.dataset.id); }); return false; },
-    suggest: (b) => { cur().guide.form.end = b.dataset.v; },
+    suggest: (b) => { cur().guide[cur().guide.tab].end = b.dataset.v; },
     follow: () => {
       if (!offer) return false;
       const plan = offer;
-      change('Felleplanen er lagt i telleren', () => {
+      change('Planen er lagt i telleren', () => {
         const p = cur();
         p.plan = { title: plan.title, at: p.count, start: 1, rounds: plan.rounds };
         go('teller');
@@ -713,10 +873,10 @@
       $('#dlg [aria-current]')?.scrollIntoView({ block: 'center' });
       return false;
     },
-    delplan: () => { close(); change('Felleplanen er fjernet', () => { cur().plan = null; }); return false; },
+    delplan: () => { close(); change('Planen er fjernet', () => { cur().plan = null; }); return false; },
     backup: () => { backupDialog(); return false; },
     savefile: () => {
-      backupFile().then((f) => download(f, 'maskevenn-kopi.json'), () => { $('#b-msg').textContent = 'Fikk ikke lest PDF-ene, så kopien ble ikke laget.'; });
+      backupFile().then((f) => { download(f, 'maskevenn-kopi.json'); S.backupAt = Date.now(); save(); render(); }, () => toast('Fikk ikke lest PDF-ene og bildene, så kopien ble ikke laget.'));
       return false;
     },
     copy: () => {
@@ -724,16 +884,24 @@
       Promise.resolve().then(() => navigator.clipboard.writeText(backupText())).then(() => done('Kopiert. Lim den inn et trygt sted.'), () => { $('#b-text').value = backupText(); $('#b-text').select(); done('Marker og kopier teksten i feltet.'); });
       return false;
     },
+    recover: (b) => {
+      Promise.all([getSafe(b.dataset.id), takeCopy(JSON.stringify(S), true)]).then(([c]) => {
+        close();
+        change(`Hentet kopien fra ${when(c.at)}`, () => { S = clean(JSON.parse(c.text)); });
+      }).catch(() => { $('#b-msg').textContent = 'Fikk ikke hentet kopien. Ingenting er endret.'; });
+      return false;
+    },
     restore: () => {
       let raw;
       try { raw = JSON.parse(picked || $('#b-text').value); } catch { raw = null; }
       if (!Array.isArray(raw?.projects) || !raw.projects.length) { $('#b-msg').textContent = 'Dette ser ikke ut som en kopi fra Maskevenn. Ingenting er endret.'; return false; }
-      putBackupFiles(raw.files).then(() => {
+      takeCopy(JSON.stringify(S), true).then(() => putBackupFiles(raw.files)).then(() => {
         close();
         change('Kopien er hentet inn og erstatter det du hadde', () => { S = clean(raw); });
       }, () => { $('#b-msg').textContent = 'Fikk ikke lagret PDF-ene. Ingenting er endret.'; });
       return false;
     },
+    reload: () => { location.reload(); return false; },
     close: () => { close(); return false; },
   };
 
@@ -757,16 +925,22 @@
     render();
   });
   document.addEventListener('input', (e) => {
-    const { g, f } = e.target.dataset;
+    const { g, f, t, here } = e.target.dataset;
+    if (here !== undefined) { cur().her = e.target.value; dropUndo(); save(); return; }
+    if (t) { S.fasthet[t] = e.target.value; dropUndo(); save(); $('#res').innerHTML = gaugeResult(); return; }
     if (!g) return;
     dropUndo();
     const radio = e.target.type === 'radio';
     const old = cur().guide[g][f];
     cur().guide[g][f] = typeof old === 'boolean' ? e.target.value === 'true' : e.target.value;
-    const form = cur().guide.form;
+    const form = cur().guide[g];
     if (f === 'cm' || f === 'gauge') {
       const r = Math.round((num(form.cm) * num(form.gauge)) / 10);
-      if (r > 0) { form.len = String(r); $('#g-form-len').value = form.len; }
+      if (r > 0) { form.len = String(r); $(`#g-${g}-len`).value = form.len; }
+    }
+    if (g === 'okejevn' && f === 'mode' && old !== form.mode) {
+      const v = form.mode === 'til' ? num(form.sts) + num(form.inc) : num(form.inc) - num(form.sts);
+      if (v > 0) form.inc = String(v);
     }
     if (g === 'jevn' && f === 'mode' && old !== cur().guide.jevn.mode) {
       const v = num(cur().guide.jevn.sts) - num(cur().guide.jevn.dec);
@@ -777,15 +951,16 @@
     else $('#res').innerHTML = result();
   });
   // Samme app åpen i to faner: ta inn det den andre fanen lagret.
-  addEventListener('storage', (e) => { if (e.key === KEY && !$('#dlg').open) { S = load(); render(); } });
+  addEventListener('storage', (e) => { if (e.key === KEY && e.newValue && !$('#dlg').open) { S = load(); render(); } });
 
   function render() {
     const focus = document.activeElement;
     const key = focus?.closest?.('#app') && (focus.id ? `#${CSS.escape(focus.id)}` : focus.dataset.do && `[data-do="${focus.dataset.do}"]${focus.dataset.id ? `[data-id="${CSS.escape(focus.dataset.id)}"]` : ''}${focus.dataset.p ? `[data-p="${CSS.escape(focus.dataset.p)}"]` : ''}${focus.dataset.by ? `[data-by="${focus.dataset.by}"]` : ''}`);
     document.documentElement.dataset.yarn = cur().yarn;
     $('meta[name=theme-color]').content = getComputedStyle(document.documentElement).getPropertyValue('--yarn').trim();
-    $('#app').innerHTML = { prosjekter: oversikt, teller: tellerView, felle: felleView }[S.view]();
-    for (const v of ['prosjekter', 'teller', 'felle']) $(`#nav-${v}`).toggleAttribute('aria-current', S.view === v);
+    $('#app').innerHTML = { prosjekter: oversikt, teller: tellerView, felle: felleView, arkiv: arkivView, fasthet: fasthetView }[S.view]();
+    for (const v of ['prosjekter', 'teller', 'felle']) $(`#nav-${v}`).toggleAttribute('aria-current', S.view === v || (v === 'prosjekter' && ['arkiv', 'fasthet'].includes(S.view)));
+    showPhotos();
     if (S.projects.some((p) => p.patterns.some((x) => x.kind === 'fil' && !thumbs.has(x.id)))) makeThumbs();
     if (key) $(`#app ${key}`)?.focus({ preventScroll: true });
   }
@@ -793,10 +968,13 @@
   render();
   try { history.replaceState({ view: S.view }, '', `#${S.view}`); } catch { /* ikke tillatt i forhåndsvisning */ }
   awake();
-  tidyFiles().catch(() => {});
+  protect().catch(() => {}).then(() => { emptyOldTrash(); return tidyFiles(); }).catch(() => {});
   // Be om at nettleseren ikke rydder bort tallene, og gjør appen klar til bruk uten nett.
   try {
     navigator.storage?.persist?.().catch(() => {});
-    navigator.serviceWorker?.register('sw.js').catch(() => {});
+    const sw = navigator.serviceWorker;
+    // Ny versjon tar over i bakgrunnen. Tilby omstart, men la brukeren velge når.
+    if (sw?.controller) sw.addEventListener('controllerchange', () => toast('Ny versjon er klar.', '', '<button data-do="reload">Oppdater</button>'), { once: true });
+    sw?.register('sw.js').catch(() => {});
   } catch { /* Appen virker uten, for eksempel i en forhåndsvisning. */ }
 }

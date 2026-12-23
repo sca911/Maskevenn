@@ -9,6 +9,7 @@ const Felling = (() => {
   }
 
   const dec = (plain) => (plain > 0 ? `strikk ${plain}, 2 r sm` : '2 r sm');
+  const inc = (plain) => `strikk ${plain}, øk 1`;
   const times = (text, n) => (n > 1 ? `[${text}] × ${n}` : text);
 
   // Slår sammen like bolker etter hverandre: [4,4,5] blir [[4,2],[5,1]].
@@ -23,14 +24,14 @@ const Felling = (() => {
   }
 
   // Skriver rekken av bolker som linjer man kan strikke etter.
-  function lines(gaps) {
+  function lines(gaps, say = dec) {
     const n = gaps.length;
     for (let p = 1; p <= 3 && p < n; p++) {
       if (n % p === 0 && gaps.every((g, i) => g === gaps[i % p])) {
-        return [times(gaps.slice(0, p).map(dec).join(', '), n / p)];
+        return [times(gaps.slice(0, p).map(say).join(', '), n / p)];
       }
     }
-    return runs(gaps).map(([g, k]) => times(dec(g), k));
+    return runs(gaps).map(([g, k]) => times(say(g), k));
   }
 
   // Fell count masker jevnt på én omgang (flat = false) eller én pinne (flat = true).
@@ -61,7 +62,31 @@ const Felling = (() => {
     return { sts, count, after: sts - count, gaps, tail, lines: text, marks };
   }
 
-  const plainRound = (sts) => ({ dec: 0, sts, text: 'Strikk uten felling' });
+  // Øk count masker jevnt. Flatt havner aldri en økning helt i kanten.
+  function increase(sts, count, flat = false) {
+    if (!Number.isInteger(sts) || !Number.isInteger(count) || sts < 1 || count < 1) {
+      return { error: 'Fyll inn hele tall for masker og økninger.' };
+    }
+    const max = flat ? sts - 1 : sts;
+    if (count > max) return { error: `Med én økning mellom maskene kan du øke høyst ${max} på én gang. Fordel resten på flere.` };
+    let gaps = spread(sts, count);
+    let tail = 0;
+    if (flat) {
+      const big = gaps.indexOf(Math.max(...gaps));
+      gaps = [...gaps.slice(big), ...gaps.slice(0, big)];
+      const first = Math.ceil(gaps[0] / 2);
+      tail = gaps[0] - first;
+      gaps[0] = first;
+    }
+    const text = flat && gaps.length > 1 ? [inc(gaps[0]), ...lines(gaps.slice(1), inc)] : lines(gaps, inc);
+    if (tail) text.push(`strikk ${tail}`);
+    const marks = [];
+    let at = 0;
+    for (const g of gaps) marks.push((at += g));
+    return { sts, count, after: sts + count, gaps, tail, lines: text, marks };
+  }
+
+  const plainRound = (sts, what = 'felling') => ({ dec: 0, sts, text: `Strikk uten ${what}` });
 
   // Luetopp: n fellinger per felleomgang til det er n masker igjen.
   // rhythm: 'annen' | 'miks' (annenhver til halvparten er igjen, så hver) | 'hver'
@@ -95,53 +120,72 @@ const Felling = (() => {
     erme: 'Etter merket: 1 r, overtrekk. Strikk til 3 m før merket: 2 r sm, 1 r',
     ermeFlat: '1 r, overtrekk. Strikk til 3 m gjenstår: 2 r sm, 1 r',
     raglan: 'Ved hvert av de 4 merkene: strikk til 3 m før, 2 r sm, 1 r, flytt merket, 1 r, overtrekk',
+    ermeOpp: 'Etter merket: 1 r, øk 1 V. Strikk til 1 m før merket: øk 1 H, 1 r',
+    ermeFlatOpp: '1 r, øk 1 V. Strikk til 1 m gjenstår: øk 1 H, 1 r',
+    raglanOpp: 'Ved hvert av de 4 merkene: strikk til 1 m før, øk 1 H, 1 r, flytt merket, 1 r, øk 1 V',
   };
 
-  // Fell fra start til end masker over length omganger, jevnt fordelt i høyden.
-  // Ved flat strikking havner alle fellinger på rettsiden (oddetallspinner i planen).
-  function shape(start, end, length, kind = 'erme', flat = false) {
+  // Fell (eller øk, når up er sann) fra start til end masker over length omganger, jevnt fordelt i høyden.
+  // Ved flat strikking havner alt på rettsiden (oddetallspinner i planen).
+  function shape(start, end, length, kind = 'erme', flat = false, up = false) {
     const per = kind === 'raglan' ? 8 : 2;
-    if (![start, end, length].every(Number.isInteger) || length < 1 || end < 1) {
+    const least = kind === 'raglan' ? 8 : up ? 2 : 4;
+    if (![start, end, length].every(Number.isInteger) || length < 1 || end < 1 || start < 1) {
       return { error: 'Fyll inn hele tall i alle feltene.' };
     }
-    if (end >= start) return { error: 'Masker til slutt må være færre enn masker nå.' };
-    if (end < (kind === 'raglan' ? 8 : 4)) {
-      return { error: `Regn ned til minst ${kind === 'raglan' ? 8 : 4} masker.` };
-    }
-    const diff = start - end;
+    if (up ? end <= start : end >= start) return { error: `Masker til slutt må være ${up ? 'flere' : 'færre'} enn masker nå.` };
+    if (Math.min(start, end) < least) return { error: `Regn med minst ${least} masker.` };
+    const diff = Math.abs(start - end);
     if (diff % per) {
-      const down = end + (diff % per);
-      const up = down - per;
+      const sign = up ? 1 : -1;
+      const near = start + sign * (diff - (diff % per));
       return {
-        error: `Hver felling tar bort ${per} masker, og ${diff} går ikke opp.`,
-        suggest: [up, down].filter((v) => v >= (kind === 'raglan' ? 8 : 4) && v < start),
+        error: up ? `Hver økning legger til ${per} masker, og ${diff} går ikke opp.` : `Hver felling tar bort ${per} masker, og ${diff} går ikke opp.`,
+        suggest: [near, near + sign * per].filter((v) => v >= least && v !== start).sort((a, b) => a - b),
       };
     }
-    const times_ = diff / per;
+    const turns = diff / per;
     const slots = flat ? Math.floor((length + 1) / 2) : length;
-    if (times_ > slots) {
-      const need = flat ? 2 * times_ - 1 : times_;
-      return { error: `Du må felle ${times_} ganger, og det krever minst ${need} ${flat ? 'pinner' : 'omganger'}.` };
+    if (turns > slots) {
+      return { error: `Du må ${up ? 'øke' : 'felle'} ${turns} ganger, og det krever minst ${flat ? 2 * turns - 1 : turns} ${flat ? 'pinner' : 'omganger'}.` };
     }
     const at = new Set();
-    for (let k = 1; k <= times_; k++) {
-      const slot = Math.round((k * slots) / times_);
+    for (let k = 1; k <= turns; k++) {
+      const slot = Math.round((k * slots) / turns);
       at.add(flat ? 2 * slot - 1 : slot);
     }
-    const text = shapeText[kind === 'erme' && flat ? 'ermeFlat' : kind];
+    const text = shapeText[(kind === 'erme' && flat ? 'ermeFlat' : kind) + (up ? 'Opp' : '')];
     const rounds = [];
     let now = start;
-    for (let r = 1; r <= length; r++) {
-      if (at.has(r)) {
-        now -= per;
-        rounds.push({ dec: per, sts: now, text });
-      } else rounds.push(plainRound(now));
+    for (let n = 1; n <= length; n++) {
+      if (at.has(n)) {
+        now += up ? per : -per;
+        rounds.push(up ? { dec: 0, inc: per, sts: now, text } : { dec: per, sts: now, text });
+      } else rounds.push(plainRound(now, up ? 'økning' : 'felling'));
     }
     const pos = [...at];
     const gaps = pos.map((p, i) => p - (i ? pos[i - 1] : 0)).slice(pos.length > 1 ? 1 : 0);
-    return { start, end, per, rounds, decRounds: times_, min: Math.min(...gaps), max: Math.max(...gaps) };
+    return { start, end, per, rounds, turns, min: Math.min(...gaps), max: Math.max(...gaps) };
   }
 
-  return { spread, runs, lines, even, crown, shape };
+  /* ---------- Strikkefasthet ---------- */
+
+  const NEEDLES = [2, 2.25, 2.5, 2.75, 3, 3.25, 3.5, 3.75, 4, 4.5, 5, 5.5, 6, 6.5, 7, 8, 9, 10, 12, 15];
+
+  // want og got er masker på 10 cm i oppskriften og i prøvelappen, mm er pinnen som ble brukt.
+  // Hvor mange størrelser man bør endre finnes det ingen fasit på. Her regnes 2 masker som en halv millimeter.
+  function gauge(want, got, mm) {
+    if (!(want > 0) || !(got > 0)) return { error: 'Fyll inn masker for både oppskriften og prøvelappen.' };
+    const diff = got - want;
+    const off = Math.abs(diff) / want;
+    const out = { diff, size: want / got, dir: off < 0.02 ? 'lik' : diff > 0 ? 'større' : 'mindre', far: off > 0.2, needle: null };
+    if (out.dir === 'lik' || !(mm > 0)) return out;
+    const goal = mm + Math.sign(diff) * Math.min(1.5, Math.max(0.25, Math.round(Math.abs(diff)) * 0.25));
+    const side = NEEDLES.filter((v) => (diff > 0 ? v > mm : v < mm));
+    out.needle = side.sort((a, b) => Math.abs(a - goal) - Math.abs(b - goal))[0] ?? null;
+    return out;
+  }
+
+  return { spread, runs, lines, even, increase, crown, shape, gauge, NEEDLES };
 })();
 if (typeof module !== 'undefined') module.exports = Felling;

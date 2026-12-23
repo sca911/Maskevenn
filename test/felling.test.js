@@ -70,6 +70,42 @@ test('flat forming feller bare på rettsiden', () => {
   }
 });
 
+test('jevn økning bruker alle maskene og øker riktig antall', () => {
+  for (let s = 1; s <= 150; s++) for (let n = 1; n <= s; n++) for (const flat of [false, true]) {
+    const e = F.increase(s, n, flat);
+    if (flat && n === s) { assert.ok(e.error); continue; }
+    let used = 0, made = 0;
+    const piece = (t, k) => { for (const m of t.matchAll(/strikk (\d+)|øk 1/g)) m[1] ? (used += k * m[1]) : (made += k); };
+    piece(e.lines.join(', ').replace(/\[([^\]]+)\] × (\d+)/g, (_, t, k) => (piece(t, Number(k)), '')), 1);
+    assert.deepEqual([used, made, e.after], [s, n, s + n], `${s}+${n} ${flat}`);
+    if (flat) assert.ok(e.tail >= 1);
+    else assert.ok(Math.max(...e.gaps) - Math.min(...e.gaps) <= 1);
+  }
+});
+
+test('økning i høyden treffer sluttmasker og lengde', () => {
+  for (const [kind, per] of [['erme', 2], ['raglan', 8]]) for (let k = 1; k <= 20; k++) for (let len = 2 * k; len <= 80; len += 3) for (const flat of [false, true]) {
+    const p = F.shape(40, 40 + per * k, len, kind, flat, true);
+    assert.equal(p.rounds.length, len);
+    assert.equal(p.rounds.at(-1).sts, 40 + per * k);
+    assert.equal(p.rounds.filter((r) => r.inc).length, k);
+  }
+  const s = F.shape(88, 170, 40, 'raglan', false, true);
+  assert.deepEqual(s.suggest, [168, 176]);
+});
+
+test('strikkefasthet: riktig retning på pinnen', () => {
+  for (let want = 10; want <= 34; want++) for (let got = 8; got <= 40; got++) for (const mm of [2.5, 3, 4, 5.5, 8]) {
+    const g = F.gauge(want, got, mm);
+    if (got === want) assert.equal(g.dir, 'lik');
+    if (g.dir === 'større') assert.ok(got > want && g.needle > mm && g.size < 1);
+    if (g.dir === 'mindre') assert.ok(got < want && g.needle < mm && g.size > 1);
+  }
+  assert.equal(F.gauge(22, 24, 4).needle, 4.5);
+  assert.equal(F.gauge(22, 20, 4).needle, 3.5);
+  assert.ok(F.gauge(NaN, 20, 4).error);
+});
+
 test('forming foreslår nærmeste tall når det ikke går opp', () => {
   const p = F.shape(200, 95, 60, 'raglan');
   assert.deepEqual(p.suggest, [88, 96]);
