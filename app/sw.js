@@ -1,7 +1,7 @@
 // Utrullingen bytter ut «dev» med versjonen, så telefonene henter den nye utgaven.
 const VERSION = 'maskevenn-dev';
 const FILES = ['./', 'index.html', 'style.css', 'felling.js', 'lager.js', 'app.js', 'figtree.woff2',
-  'manifest.webmanifest', 'icon.svg', 'icon-180.png', 'icon-192.png', 'icon-512.png'];
+  'manifest.webmanifest', 'ikon-salvie.svg', 'ikon-salvie-180.png', 'ikon-salvie-192.png', 'ikon-salvie-512.png', 'ikon-salvie-maskable-512.png'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(VERSION)

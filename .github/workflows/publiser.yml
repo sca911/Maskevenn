@@ -64,7 +64,7 @@ jobs:
 
       - name: Kontroller at bilder kan hentes fra lenker
         run: |
-          svar=$(curl -sS -m 30 -o bilde.ut -w '%{http_code} %{content_type}' -X POST -H 'X-Maskevenn: 1' --data 'https://maskevenn.scadev.no/icon-180.png' https://maskevenn.scadev.no/bilde.php || true)
+          svar=$(curl -sS -m 30 -o bilde.ut -w '%{http_code} %{content_type}' -X POST -H 'X-Maskevenn: 1' --data 'https://maskevenn.scadev.no/ikon-salvie-180.png' https://maskevenn.scadev.no/bilde.php || true)
           echo "bilde.php svarer: $svar"
           case "$svar" in
             '200 image/png') echo OK ;;

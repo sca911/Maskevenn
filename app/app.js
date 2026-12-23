@@ -51,6 +51,8 @@
   let S = load();
   const cur = () => S.projects.find((p) => p.id === S.active);
   const words = (p) => (p.flat ? { one: 'pinne', many: 'pinner', the: 'pinnen' } : { one: 'omgang', many: 'omganger', the: 'omgangen' });
+  // Det som ble skrevet i det gamle feltet «Her er jeg i oppskriften», hører nå til notatene.
+  const notes = (p) => [p.note, p.her].filter(Boolean).join('\n');
   const amount = (n, w) => `${n} ${n === 1 ? w.one : w.many}`;
 
   let undoState = null;
@@ -333,7 +335,6 @@
     const w = words(p), n = nowInfo(p);
     let status = n.plan?.round ? `${p.plan.title}: ${n.plan.k + 1} av ${p.plan.rounds.length}` : p.goal ? `${Math.min(p.count, p.goal)} av ${amount(p.goal, w)}` : big ? '' : TYPES[p.type][0];
     if (p.done) status = 'Ferdig strikket';
-    else if (p.her) status = p.her;
     return `<article class="card${big ? ' big' : ''}" data-yarn="${p.yarn}"><button class="face" data-do="open" data-id="${esc(p.id)}" aria-label="Åpne ${esc(p.name)}, ${amount(p.count, w)} ferdig">
       <span class="art">${art(p)}</span><span class="who"><strong>${esc(p.name)}</strong>${status ? `<small>${esc(status)}</small>` : ''}</span><span class="n"><b>${p.count}</b><small> ${p.count === 1 ? w.one : w.many} ferdig</small></span>${big ? '<span class="go">Strikk videre</span>' : ''}</button>
       <button class="more" data-do="menu" data-p="${esc(p.id)}" aria-label="Mer om ${esc(p.name)}">${dots}</button></article>`;
@@ -350,7 +351,7 @@
   // Minner om sikkerhetskopi hver 14. dag, men bare når det er noe å miste.
   function backupNotice() {
     const last = S.backupAt || S.since;
-    const worth = S.projects.some((p) => p.count || p.patterns.length || p.photo || p.note);
+    const worth = S.projects.some((p) => p.count || p.patterns.length || p.photo || notes(p));
     if (!worth || daysSince(last) < 14 || Date.now() < S.snooze) return '';
     return `<section class="err"><p><strong>Ta en sikkerhetskopi</strong></p><p>${S.backupAt ? `Det er ${daysSince(last)} dager siden sist.` : 'Du har ikke tatt noen ennå.'} Alt ligger bare på denne enheten.</p>
       <div class="rowx"><button class="btn main" data-do="savefile">Lagre kopi</button><button class="btn" data-do="snooze">Minn meg på det om en uke</button></div></section>`;
@@ -536,10 +537,9 @@
         ${dial(p)}<b>${p.count}</b><span class="cap">${p.count === 1 ? w.one : w.many} ferdig</span></button>
       ${nowCard(p, w)}
       <div class="press pad"><button class="round" data-do="minus" aria-label="Én tilbake" ${zero}>${icon('M5 12H19')}</button><button class="btn main" data-do="plus" id="ferdig">${w.one[0].toUpperCase() + w.one.slice(1)} ferdig</button></div>
-      <div class="panel pad"><label class="f">Her er jeg i oppskriften<input id="here" data-here maxlength="300" autocomplete="off" placeholder="For eksempel side 3, nederste diagram" value="${esc(p.her)}"></label>
-      ${p.items.length ? `<div class="box">${p.items.map((i) => itemRow(p, i, w)).join('')}</div>` : ''}
+      <div class="panel pad">${p.items.length ? `<div class="box">${p.items.map((i) => itemRow(p, i, w)).join('')}</div>` : ''}
       ${p.patterns.length ? `<section class="box pats" aria-label="Oppskrift">${p.patterns.map(patternRow).join('')}</section>` : ''}
-      ${facts(p, w)}${p.note ? `<div class="box note">${esc(p.note)}</div>` : ''}
+      ${facts(p, w)}${notes(p) ? `<div class="box note">${esc(notes(p))}</div>` : ''}
       <div class="add"><button class="line" data-do="item">Legg til rapport, påminnelse eller teller</button><button class="line" data-do="pattern">Legg til oppskrift</button><button class="line" data-do="set">Sett tall</button><button class="line" data-do="reset" ${zero}>Nullstill telleren</button>
         ${wakeOk ? `<button class="line" data-do="awake" aria-pressed="${S.awake}"><span>Hold skjermen på</span><b>${S.awake ? 'På' : 'Av'}</b></button>` : ''}<button class="line" data-do="edit">Endre prosjektet</button></div></div>`;
   }
@@ -730,7 +730,7 @@
       <fieldset class="seg sw"><legend>Garnfarge</legend>${Object.entries(YARNS).map(([k, n]) => `<label data-yarn="${k}"><input type="radio" name="p-yarn" value="${k}" aria-label="${n}" ${k === p.yarn ? 'checked' : ''}><span></span></label>`).join('')}</fieldset>
       <fieldset class="seg"><legend>Hva strikker du?</legend>${Object.entries(TYPES).map(([k, [n]]) => `<label><input type="radio" name="p-type" value="${k}" ${k === p.type ? 'checked' : ''}><span>${n}</span></label>`).join('')}</fieldset>
       <fieldset class="seg"><legend>Hva teller du?</legend><label><input type="radio" name="p-flat" value="" ${p.flat ? '' : 'checked'}><span>Omganger, strikker rundt</span></label><label><input type="radio" name="p-flat" value="1" ${p.flat ? 'checked' : ''}><span>Pinner, fram og tilbake</span></label></fieldset>
-      ${inp('p-goal', 'Mål, hvis du har et', p.goal || '', NUM)}<label class="f">Notater<textarea id="p-note" name="p-note" maxlength="5000" placeholder="Størrelse, endringer, tips til neste gang">${esc(p.note)}</textarea></label>
+      ${inp('p-goal', 'Mål, hvis du har et', p.goal || '', NUM)}<label class="f">Notater<textarea id="p-note" name="p-note" maxlength="6000" placeholder="Størrelse, endringer, tips til neste gang">${esc(notes(p))}</textarea></label>
       <details ${p.garn || p.pinner || p.fastM || p.fastO ? 'open' : ''}><summary>Garn, pinner og strikkefasthet</summary><div class="grid" style="margin-top:10px">${inp('p-garn', 'Garn', p.garn, 'maxlength="120"')}${inp('p-pinner', 'Pinner', p.pinner, 'maxlength="60" placeholder="4 mm rundpinne"')}
         ${inp('p-fastM', 'Masker på 10 cm', p.fastM, 'inputmode="decimal" maxlength="6"')}${inp('p-fastO', 'Omganger på 10 cm', p.fastO, 'inputmode="decimal" maxlength="6"')}</div></details>
       ${isNew ? `<details><summary>Prosjektbilde</summary>${photoFields()}</details><p id="b-msg" role="alert"></p>` : p.photo ? '<fieldset class="seg"><legend>Prosjektbilde</legend><label><input type="radio" name="p-keep" value="1" checked><span>Behold</span></label><label><input type="radio" name="p-keep" value=""><span>Fjern</span></label></fieldset>' : ''}
@@ -741,7 +741,7 @@
         if (photo === null) return false;
         p.photo = photo;
       } else if (d.has('p-keep') && !d.get('p-keep')) p.photo = '';
-      Object.assign(p, { name: d.get('p-name').trim() || 'Uten navn', yarn: d.get('p-yarn'), type: d.get('p-type'), done: !!d.get('p-done'), flat: !!d.get('p-flat'), goal: int(d.get('p-goal'), 0, 99999, 0), note: d.get('p-note'), garn: d.get('p-garn').trim(), pinner: d.get('p-pinner').trim(), fastM: d.get('p-fastM').trim(), fastO: d.get('p-fastO').trim() });
+      Object.assign(p, { name: d.get('p-name').trim() || 'Uten navn', yarn: d.get('p-yarn'), type: d.get('p-type'), done: !!d.get('p-done'), flat: !!d.get('p-flat'), goal: int(d.get('p-goal'), 0, 99999, 0), note: d.get('p-note'), her: '', garn: d.get('p-garn').trim(), pinner: d.get('p-pinner').trim(), fastM: d.get('p-fastM').trim(), fastO: d.get('p-fastO').trim() });
       for (const k of ['form', 'okeform']) if (!p.guide[k].gauge) p.guide[k].gauge = p.fastO;
       if (!toolsOf(p).includes(p.guide.tab)) p.guide.tab = 'jevn';
       if (isNew) { S.projects.push(p); S.active = p.id; go('teller'); }
@@ -1008,8 +1008,7 @@
     render();
   });
   document.addEventListener('input', (e) => {
-    const { g, f, t, here } = e.target.dataset;
-    if (here !== undefined) { cur().her = e.target.value; dropUndo(); save(); return; }
+    const { g, f, t } = e.target.dataset;
     if (t) { S.fasthet[t] = e.target.value; dropUndo(); save(); $('#res').innerHTML = gaugeResult(); return; }
     if (!g) return;
     dropUndo();

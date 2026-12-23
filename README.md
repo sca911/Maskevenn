@@ -18,6 +18,7 @@ Krever hemmelighetene `FTP_SERVER`, `FTP_USERNAME` og `FTP_PASSWORD` under Setti
 - `app/bilde.php`: henter prosjektbilde fra en lenke til et bilde eller en side. Krever PHP med curl.
 - `app/style.css`: utseende
 - `app/pdfjs/`: PDF.js fra Mozilla (Apache 2.0), lager miniatyrbilder av PDF-er på enheten
+- `app/manifest.webmanifest`: skal ikke ha `theme_color`. Android maler navigasjonslinjen med den fargen, lik i lyst og mørkt. Uten følger linjen telefonen, og statuslinjen styres av `theme-color` i siden. Endres et ikon, må filen få nytt navn. Chrome 144 og nyere sammenligner bare adressene.
 - `app/sw.js`: bruk uten nett. Versjonen settes av utrullingen.
 
 ## Lagrede data skal aldri gå tapt

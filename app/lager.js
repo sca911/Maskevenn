@@ -78,13 +78,13 @@ const Lager = (() => {
       pinner: str(p.pinner, 60),
       fastM: str(p.fastM, 8), // masker på 10 cm
       fastO: str(p.fastO, 8), // omganger på 10 cm
-      her: str(p.her, 300), // hvor man er i oppskriften
+      her: str(p.her, 300), // felt som er tatt bort, teksten vises sammen med notatene
       guide: cleanGuide(p.guide ?? oldGuide), // versjon 1 hadde én felles guide
       patterns: patterns.map((x) => ({ ...x, id: str(x.id, 40) || uid(), name: str(x.name, 120) || 'Oppskrift', url: x.kind === 'lenke' ? cleanUrl(x.url) : '' })),
       flat: !!p.flat,
       count: int(p.count, 0, 99999, 0),
       goal: int(p.goal, 0, 99999, 0),
-      note: str(p.note, 5000),
+      note: str(p.note, 6000),
       items: items.map((i) => ({
         ...i, id: str(i.id, 40) || uid(), name: str(i.name, 80), every: int(i.every, 1, 9999, 1),
         from: int(i.from, 1, 99999, 1), times: int(i.times, 0, 9999, 0), count: int(i.count, 0, 99999, 0),

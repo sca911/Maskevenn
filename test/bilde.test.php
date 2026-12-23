@@ -24,6 +24,6 @@ lik(delebilde("<META content='x > y.jpg' name='twitter:image'/>"), 'x > y.jpg', 
 lik(delebilde('<link rel="image_src" href="z.jpg"><meta property=og:image content=q.jpg>'), 'q.jpg', 'og foran link');
 lik(delebilde('<p>ingen</p>'), '', 'uten bilde');
 lik(bildetype('<svg xmlns="http://www.w3.org/2000/svg"></svg>'), '', 'svg er ikke et bilde her');
-lik(bildetype(file_get_contents(__DIR__ . '/../app/icon-180.png')), 'image/png', 'png');
+lik(bildetype(file_get_contents(__DIR__ . '/../app/ikon-salvie-180.png')), 'image/png', 'png');
 echo $feil ? "$feil feil\n" : "bilde.php: alle tester bestått\n";
 exit($feil ? 1 : 0);
