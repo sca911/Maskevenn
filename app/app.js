@@ -430,7 +430,6 @@
     dropUndo();
     save();
     render();
-    if (by > 0) $('.tap').classList.add('step');
     const n = nowInfo(p);
     if (by > 0) navigator.vibrate?.(n.hit ? [40, 60, 40] : 15);
     $('#live').textContent = `${amount(p.count, words(p))} ferdig. ${n.hit ? n.text : ''}`;
@@ -480,6 +479,7 @@
       ${part ? `<circle cx="150" cy="150" r="132" fill="none" stroke="var(--btn)" stroke-width="12" stroke-linecap="round" stroke-dasharray="${(len * part).toFixed(1)} ${len.toFixed(1)}" transform="rotate(-90 150 150)"/>` : ''}</svg>`;
   }
 
+  let nowHeight = { id: '', px: 0 }; // høyeste kort så langt i prosjektet
   function nowCard(p, w) {
     const n = nowInfo(p);
     const pl = n.plan;
@@ -488,14 +488,16 @@
     let small = `Nå strikker du ${w.one} ${n.r}`;
     let foot = '';
     if (pl?.round) {
-      small += `, nr. ${pl.k + 1} av ${p.plan.rounds.length} i «${esc(p.plan.title)}»`;
+      small = `${w.one[0].toUpperCase() + w.one.slice(1)} ${n.r}, nr. ${pl.k + 1} av ${p.plan.rounds.length} i «${esc(p.plan.title)}»`;
       foot = turn ? `${pl.before} blir til ${pl.round.sts} masker` : `${pl.round.sts} masker`;
       if (pl.next) foot += `. Neste ${word} ${pl.next === 1 ? `på neste ${w.one}` : `om ${pl.next} ${w.many}`}.`;
       else foot += turn ? `. Siste ${word} i planen.` : '.';
     } else if (pl?.done) foot = `Planen «${esc(p.plan.title)}» er ferdig, du har ${p.plan.rounds.at(-1).sts} masker.`;
     else if (pl?.wait) foot = `Planen starter på ${w.one} ${p.plan.at - p.plan.start + 2}.`;
     const goal = p.goal ? `<small>${p.count >= p.goal ? `Målet på ${amount(p.goal, w)} er nådd` : `${p.goal - p.count} igjen til ${p.goal}`}</small>` : '';
-    return `<section class="now pad${n.hit ? ' hit' : ''}"><small>${small}</small>
+    // Kortet står under knappene og krymper aldri, så ingenting flytter seg når en omgang krever noe.
+    const steady = p.plan || p.items.some((i) => i.type === 'minne');
+    return `<section class="now${n.hit ? ' hit' : ''}${steady ? ' steady' : ''}" ${steady && nowHeight.id === p.id ? `style="min-height:${nowHeight.px}px"` : ''}><small>${small}</small>
       ${n.text ? `<p class="do">${knitText(n.text)}</p>` : ''}${foot ? `<small>${foot}</small>` : ''}${goal}
       ${p.plan ? `<div class="rowx"><button class="btn text" data-do="plan">Se hele planen</button></div>` : ''}</section>`;
   }
@@ -535,8 +537,8 @@
     return `<div class="top pad">${back}<h1>${esc(p.name)}</h1>${patternTop(p)}</div>
       <button class="tap${p.count > 999 ? ' long' : ''}" data-do="plus" aria-label="${amount(p.count, w)} ferdig. Trykk når ${w.the} er ferdig.">
         ${dial(p)}<b>${p.count}</b><span class="cap">${p.count === 1 ? w.one : w.many} ferdig</span></button>
-      ${nowCard(p, w)}
       <div class="press pad"><button class="round" data-do="minus" aria-label="Én tilbake" ${zero}>${icon('M5 12H19')}</button><button class="btn main" data-do="plus" id="ferdig">${w.one[0].toUpperCase() + w.one.slice(1)} ferdig</button></div>
+      ${nowCard(p, w)}
       <div class="panel pad">${p.items.length ? `<div class="box">${p.items.map((i) => itemRow(p, i, w)).join('')}</div>` : ''}
       ${p.patterns.length ? `<section class="box pats" aria-label="Oppskrift">${p.patterns.map(patternRow).join('')}</section>` : ''}
       ${facts(p, w)}${notes(p) ? `<div class="box note">${esc(notes(p))}</div>` : ''}
@@ -1037,6 +1039,7 @@
     if (e.target.dataset.draw !== undefined) drawOpen = e.target.open;
     if (e.target.dataset.more !== undefined) moreOpen = e.target.open;
   }, true);
+  addEventListener('resize', () => { nowHeight = { id: '', px: 0 }; });
   addEventListener('storage', (e) => { if (e.key === KEY && e.newValue && !$('#dlg').open) { S = load(); render(); } });
 
   function render() {
@@ -1045,6 +1048,8 @@
     $('meta[name=theme-color]').content = getComputedStyle(document.documentElement).getPropertyValue('--bg').trim();
     $('#app').innerHTML = { prosjekter: oversikt, teller: tellerView, felle: felleView, arkiv: arkivView, fasthet: fasthetView }[S.view]();
     for (const v of ['prosjekter', 'teller', 'felle']) $(`#nav-${v}`).toggleAttribute('aria-current', S.view === v || (v === 'prosjekter' && ['arkiv', 'fasthet'].includes(S.view)));
+    const now = $('.now.steady');
+    if (now) nowHeight = { id: cur().id, px: Math.max(now.offsetHeight, nowHeight.id === cur().id ? nowHeight.px : 0) };
     showPhotos();
     if (S.projects.some((p) => p.patterns.some((x) => x.kind === 'fil' && !thumbs.has(x.id)))) makeThumbs();
     if (key) $(`#app ${key}`)?.focus({ preventScroll: true });

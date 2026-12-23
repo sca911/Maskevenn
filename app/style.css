@@ -82,20 +82,18 @@ a.btn{color:var(--ink)}
 .big .more{position:absolute;right:10px;top:244px;margin:0;width:48px}
 .face:focus-visible{outline-offset:-4px;border-radius:24px}
 
-.tap{position:relative;display:block;width:min(300px,78vw);margin:clamp(8px,4svh,44px) auto 0;border:0;border-radius:50%;padding:0;background:none;user-select:none;-webkit-user-select:none}
+.tap{position:relative;display:block;width:min(300px,78vw);margin:clamp(4px,1.5svh,20px) auto 0;border:0;border-radius:50%;padding:0;background:none;user-select:none;-webkit-user-select:none}
 .tap svg{display:block;width:100%}
 .tap b{position:absolute;inset:23% 0 auto;font-size:min(124px,32vw);line-height:1;font-weight:600;letter-spacing:-.03em;font-variant-numeric:tabular-nums}
 .tap.long b{inset:30% 0 auto;font-size:min(84px,22vw)}
 .tap .cap{position:absolute;inset:66% 0 auto;font-size:min(17px,4.6vw);color:var(--soft)}
-.tap.step b{animation:step .18s ease-out}
-@keyframes step{from{transform:translateY(8px);opacity:.4}}
-@media(prefers-reduced-motion:reduce){.tap.step b{animation:none}}
-.now{display:flex;flex-direction:column;align-items:center;margin:clamp(12px,3svh,28px) 20px 0;padding:12px 16px;border-radius:24px;text-align:center}
+.now{display:flex;flex-direction:column;align-items:center;margin:16px 20px 0;padding:12px 16px;border-radius:24px;text-align:center}
 .now .do{font-size:22px;line-height:1.35;font-weight:600;margin-block:2px 4px;text-wrap:balance;overflow-wrap:anywhere}
-.now.hit{background:var(--mid)}
+.now.steady{min-height:176px;padding-top:16px;background:var(--card)}
+.now.hit,.now.steady.hit{background:var(--mid)}
 .now.hit small{color:var(--ink)}
 .now .btn.text{text-decoration:underline;text-underline-offset:3px;font-weight:500;min-height:44px;padding-block:4px;margin-bottom:-8px}
-.press{position:sticky;bottom:calc(76px + env(safe-area-inset-bottom,0px));z-index:1;display:flex;gap:12px;margin-top:clamp(0px,1.5svh,16px);padding-block:12px;background:var(--bg)}
+.press{display:flex;gap:12px;margin-top:clamp(14px,2.5svh,28px)}
 .press .round{width:72px;height:72px}
 .press .btn{flex:1;min-height:72px;border-radius:36px;font-size:20px}
 
