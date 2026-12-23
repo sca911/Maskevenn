@@ -1,0 +1,13 @@
+{
+  "name": "maskevenn",
+  "private": true,
+  "description": "Bare for testene. Appen i app/ har ingen avhengigheter og ikke noe byggesteg.",
+  "scripts": {
+    "test": "npm run test:regning && npm run test:nettleser",
+    "test:regning": "node --test test/*.test.js && php test/bilde.test.php",
+    "test:nettleser": "playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.63.0"
+  }
+}

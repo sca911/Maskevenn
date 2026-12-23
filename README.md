@@ -6,7 +6,7 @@ Prosjekter, tall og opplastede PDF-er ligger bare i nettleseren til den som bruk
 
 ## Utrulling
 
-Når noe i `app/` endres på `main`, tester GitHub regnestykkene, laster opp det som er endret med FTPS til `/maskevenn/` og sjekker at https://maskevenn.scadev.no svarer med ny versjon. Kan også startes for hånd under Actions.
+GitHub kjører alle testene ved hver endring. På `main` lastes det som er endret opp med FTPS til `/maskevenn/`, men bare hvis alle testene er grønne. Til slutt sjekkes det at https://maskevenn.scadev.no svarer med ny versjon. Kan også startes for hånd under Actions.
 
 Krever hemmelighetene `FTP_SERVER`, `FTP_USERNAME` og `FTP_PASSWORD` under Settings > Secrets and variables > Actions.
 
@@ -25,9 +25,30 @@ Krever hemmelighetene `FTP_SERVER`, `FTP_USERNAME` og `FTP_PASSWORD` under Setti
 
 - Legg til felter i `lager.js`, men slett eller omdøp aldri et felt, en lagringsnøkkel eller en database som har vært i bruk.
 - Endres formen, øk `VERSION` og legg et eksempel fra den nye versjonen i `test/data/`. Eksemplene som ligger der, skal ikke endres.
-- Testene leser alle eksemplene og stopper utleggingen hvis noe mangler.
+- Testene leser alle eksemplene, og oppdaterer dessuten fra gamle utgaver av hele appen. Mangler noe etterpå, stopper utleggingen.
 - Appen tar en kopi av prosjektlisten før en ny versjon rører den. Slettede prosjekter, oppskrifter og filer ligger i minst 30 dager.
 
-Kjør testene med `node --test test/*.test.js` og `php test/bilde.test.php`. Prøv lokalt med `php -S localhost:8123 -t app`.
+Prøv lokalt med `php -S localhost:8123 -t app`.
+
+## Tester
+
+`npm ci` én gang, deretter `npm test`. Krever Node, PHP og Chrome.
+
+| Fil | Passer på |
+| --- | --- |
+| `test/felling.test.js` | regnestykkene for felling, øking og strikkefasthet |
+| `test/lager.test.js` | at data fra alle dataversjoner leses uten tap |
+| `test/app.test.js` | at filene henger sammen, og at endrede ikoner får nytt navn |
+| `test/bilde.test.php` | at bildehentingen ikke slipper til på interne adresser |
+| `test/nettleser/lagring.spec.js` | oppdatering fra gamle utgaver, bruk uten nett, skadet lager og sikkerhetskopi |
+| `test/nettleser/teller.spec.js` | telling, rapporter, felleplan, og at tallet står i ro |
+| `test/nettleser/tilbake.spec.js` | tilbakeknappen |
+| `test/nettleser/prosjekter.spec.js` | felter, papirkurv, arkiv, og at alt får plass på små skjermer |
+| `test/nettleser/oppskrift.spec.js` | PDF, lenker og prosjektbilde |
+| `test/nettleser/guide.spec.js` | felle- og økeguiden og strikkefasthet på skjermen |
+
+Retter du en feil, legg inn en test som ville fanget den.
+
+Dette må prøves på en telefon: installering, ikon, oppstartsskjerm og navigasjonslinje, deling av PDF til en annen app, at skjermen holder seg våken, og Safari på iPhone. Testene sjekker heller ikke om noe er pent.
 
 Skriften er Figtree (SIL Open Font License, se `app/figtree-LICENSE.txt`).

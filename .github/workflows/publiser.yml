@@ -1,35 +1,60 @@
-# Tester appen og laster den opp til maskevenn.scadev.no når noe i app/ endres på main.
+# Tester appen ved hver endring. På main legges den ut på maskevenn.scadev.no, men bare hvis alle testene er grønne.
 # Hemmeligheter (Settings > Secrets and variables > Actions): FTP_SERVER, FTP_USERNAME, FTP_PASSWORD.
-name: Publiser til maskevenn.scadev.no
+name: Test og publiser
 
 on:
   push:
-    branches: [main]
     paths:
       - 'app/**'
       - 'test/**'
+      - 'package*.json'
+      - 'playwright.config.js'
       - '.github/workflows/publiser.yml'
   workflow_dispatch:
 
 permissions:
   contents: read
 
-concurrency:
-  group: publiser
-  cancel-in-progress: false
-
 jobs:
-  publiser:
+  test:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - name: Hent repoet
+      - name: Hent repoet med hele historikken, så gamle versjoner kan prøves
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
-      - name: Test regnestykkene og at lagrede data fra alle versjoner overlever
+      - name: Regnestykker, lagrede data og filene i appen
         run: |
           node --test test/*.test.js
           php test/bilde.test.php
+
+      - name: Hele appen i Chrome
+        run: |
+          npm ci --no-audit --no-fund
+          npx playwright test --trace off
+
+      - name: Ta vare på skjermbilder når noe feiler
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: skjermbilder
+          path: test-results/
+          if-no-files-found: ignore
+          retention-days: 7
+
+  publiser:
+    needs: test
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    concurrency:
+      group: publiser
+      cancel-in-progress: false
+    steps:
+      - name: Hent repoet
+        uses: actions/checkout@v4
 
       - name: Sett versjon
         run: |
