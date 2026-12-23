@@ -74,6 +74,11 @@ async function drive(context, disk = { files: new Map(), next: 1, fail: null, pu
       wait.set(okt, { meta: req.postDataJSON(), id });
       return json({}, 200, { location: `https://www.googleapis.com/upload/drive/v3/files?okt=${okt}` });
     }
+    if (req.method() === 'PATCH') {
+      const { file } = disk.files.get(id);
+      for (const [k, v] of Object.entries(req.postDataJSON().appProperties)) if (v === null) delete file.appProperties[k]; else file.appProperties[k] = v;
+      return json({ appProperties: file.appProperties });
+    }
     if (req.method() === 'DELETE') { disk.files.delete(id); return route.fulfill({ status: 204, headers: cors }); }
     if (id) return route.fulfill({ status: 200, headers: cors, contentType: disk.files.get(id).file.mimeType, body: disk.files.get(id).body });
     return json({ files: [...disk.files.values()].map((f) => f.file) });
@@ -164,4 +169,4 @@ function pdf(pages = 14) {
   return { name: 'Selbu vott.pdf', mimeType: 'application/pdf', buffer: Buffer.from(out, 'latin1') };
 }
 
-module.exports = { drive, test, expect, APP, FOTO, count, dlg, nav, save, tap, state, fits, newProject, addPattern, skip, seed, stored, pdf };
+module.exports = { drive, test, expect, APP, FOTO, count, dlg, closed, nav, save, tap, state, fits, newProject, addPattern, skip, seed, stored, pdf };

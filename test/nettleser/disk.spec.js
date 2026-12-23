@@ -1,6 +1,6 @@
 'use strict';
 /* Kopi til Google Disk: alt skal komme med, og en ny, tom eller gammel telefon skal aldri ødelegge kopien. */
-const { drive, test, expect, FOTO, count, dlg, nav, save, tap, state, newProject, addPattern, skip, stored, pdf } = require('./hjelp');
+const { drive, test, expect, FOTO, count, dlg, closed, nav, save, tap, state, newProject, addPattern, skip, stored, pdf } = require('./hjelp');
 
 const phone = { viewport: { width: 412, height: 800 }, hasTouch: true, isMobile: true, locale: 'nb-NO' };
 const lists = (disk) => [...disk.files.values()].filter((f) => f.file.appProperties.slag === 'liste');
@@ -23,6 +23,7 @@ const copyNow = async (p) => {
   await p.click('#dlg [data-do=diskrun]');
   await expect(p.locator('#toast')).toContainText('tatt');
   await p.click('#dlg [data-do=close]');
+  await closed(p);
 };
 
 test('valget vises ikke før serveren er satt opp', async ({ p, site }) => {
@@ -130,28 +131,110 @@ test('blir det færre prosjekter, står den gamle listen igjen', async ({ p, sit
   expect(lists(disk).some((f) => saved(f).projects.some((x) => x.name === 'Genser' && x.count === 7))).toBe(true);
 });
 
-test('bare egne lister ryddes bort, og bare de eldste', async ({ p, site, context }) => {
+// En telefon med én oppskrift og automatisk kopi, og en funksjon som får den til å rydde nå.
+async function tidyPhone(p, site, context) {
   site.konto.klar = true;
   const disk = await drive(context);
   await p.goto(site.url);
-  await nav(p, 'teller');
-  await tap(p, 1);
+  await addPattern(p, { file: pdf(1) });
+  await skip(p);
   await connect(p);
-  await expect.poll(() => lists(disk).length).toBe(1);
   await expect.poll(async () => (await mine(p))?.sum ?? '').not.toBe('');
   const { enhet } = await mine(p);
-  for (const [who, n] of [[enhet, 32], ['en-annen', 40]]) {
-    for (let i = 1; i <= n; i++) disk.files.set(`${who}${i}`, { file: { id: `${who}${i}`, name: 'x', appProperties: { slag: 'liste', enhet: who, dag: `gammel${i}`, antall: '1' }, modifiedTime: new Date(Date.now() - i * 864e5).toISOString() }, body: Buffer.from('{}') });
-  }
-  await p.reload();
-  await nav(p, 'teller');
-  await tap(p, 1);
-  await copyNow(p);
-  const left = lists(disk).map((f) => f.file);
-  expect(left.filter((f) => f.appProperties.enhet === 'en-annen')).toHaveLength(40);
-  const own = left.filter((f) => f.appProperties.enhet === enhet);
-  expect(own).toHaveLength(30);
-  expect(own.some((f) => f.id === `${enhet}1`) && !own.some((f) => f.id === `${enhet}32`)).toBe(true);
+  const ago = (days) => Date.now() - days * 864e5;
+  const add = (id, props, days = 0, body = 'x') => disk.files.set(id, { file: { id, name: id, mimeType: 'application/pdf', appProperties: props, modifiedTime: new Date(ago(days)).toISOString() }, body: Buffer.from(body) });
+  const list = (id, who, days, used = []) => add(id, { slag: 'liste', enhet: who, dag: `for ${days}`, antall: '1' }, days, JSON.stringify({ projects: [{ id, name: 'x', patterns: used.map((x) => ({ id: x, kind: 'fil', name: x })) }] }));
+  const file = (id, unused) => add(id, { slag: 'fil', id, ...(unused ? { ubrukt: String(ago(unused)) } : {}) }, 90);
+  let n = 0;
+  const tidy = async () => {
+    await change(p, { ryddet: 0, sum: `gammel${n++}` });
+    await p.reload();
+    await copyNow(p);
+  };
+  return { disk, enhet, list, file, add, tidy, has: (id) => disk.files.has(id) };
+}
+
+test('bare egne lister ryddes bort, og bare når de er både mange og gamle', async ({ p, site, context }) => {
+  const { enhet, list, tidy, has } = await tidyPhone(p, site, context);
+  for (let i = 1; i <= 32; i++) { list(`min${i}`, enhet, i); list(`din${i}`, 'en-annen', i + 40); }
+  for (let i = 0; i < 5; i++) list(`samme-dag${i}`, enhet, 2);
+  await tidy();
+  expect(has('min32') || has('min31')).toBe(false);
+  expect(has('min29'), 'nummer 35, men under 30 dager').toBe(true);
+  expect(has('din32')).toBe(true);
+});
+
+test('få lister beholdes selv om de er gamle', async ({ p, site, context }) => {
+  const { enhet, list, tidy, has } = await tidyPhone(p, site, context);
+  list('gammel', enhet, 400);
+  await tidy();
+  expect(has('gammel')).toBe(true);
+});
+
+test('en ubrukt fil merkes først, og slettes etter 30 dager', async ({ p, site, context }) => {
+  const { disk, list, file, tidy, has } = await tidyPhone(p, site, context);
+  list('annen', 'en-annen', 200, ['brukt-der', 'brukt-igjen']);
+  file('ny');
+  file('dag29', 29);
+  file('dag31', 31);
+  file('brukt-der');
+  file('brukt-igjen', 99);
+  await tidy();
+  expect(has('dag31')).toBe(false);
+  for (const id of ['ny', 'dag29', 'brukt-der', 'brukt-igjen']) expect(has(id), id).toBe(true);
+  const label = (id) => disk.files.get(id).file.appProperties.ubrukt;
+  expect(Number(label('ny'))).toBeGreaterThan(Date.now() - 6e4);
+  expect(label('brukt-der')).toBeUndefined();
+  expect(label('brukt-igjen'), 'merket fjernes når filen er i bruk').toBeUndefined();
+  expect(files(disk).some((f) => f.file.name === 'Selbu vott.pdf'), 'egen oppskrift').toBe(true);
+});
+
+for (const [name, body] of [['ødelagt', '{"projects":[{"na'], ['ukjent', '{"noe":1}']]) {
+  test(`er en liste ${name}, slettes ingenting, og kopien virker likevel`, async ({ p, site, context }) => {
+    const { add, file, tidy, has } = await tidyPhone(p, site, context);
+    add('rar', { slag: 'liste', enhet: 'en-annen', dag: 'x', antall: '1' }, 5, body);
+    file('dag31', 31);
+    await tidy();
+    expect(has('dag31')).toBe(true);
+    expect((await mine(p)).feil).toBe('');
+  });
+}
+
+test('kan en liste ikke hentes, eller ligger det noe ukjent der, slettes ingenting', async ({ p, site, context }) => {
+  const { disk, add, list, file, tidy, has } = await tidyPhone(p, site, context);
+  list('annen', 'en-annen', 5);
+  file('dag31', 31);
+  disk.fail = (req, url) => (url.pathname.endsWith('/annen') ? 'nett' : null);
+  await tidy();
+  expect(has('dag31')).toBe(true);
+  disk.fail = null;
+  add('nytt', { slag: 'noe-nytt' });
+  await tidy();
+  expect(has('dag31')).toBe(true);
+  disk.files.delete('nytt');
+  await tidy();
+  expect(has('dag31')).toBe(false);
+});
+
+test('tar en annen enhet kopi mens det ryddes, venter slettingen', async ({ p, site, context }) => {
+  const { disk, list, file, tidy, has } = await tidyPhone(p, site, context);
+  list('annen', 'en-annen', 5);
+  file('dag31', 31);
+  disk.fail = (req, url) => { if (url.pathname.endsWith('/annen')) setTimeout(() => list('annen', 'en-annen', 0, ['dag31']), 0); return null; };
+  await tidy();
+  expect(has('dag31')).toBe(true);
+});
+
+test('en merket fil som tas i bruk igjen, mister merket med en gang', async ({ p, site, context }) => {
+  const { disk, tidy } = await tidyPhone(p, site, context);
+  const own = files(disk)[0].file;
+  own.appProperties.ubrukt = String(Date.now() - 99 * 864e5);
+  const asked = [];
+  disk.fail = (req, url) => { if (req.method() !== 'OPTIONS') asked.push(`${req.method()} ${url.pathname}`); return null; };
+  await tidy();
+  expect(own.appProperties.ubrukt).toBeUndefined();
+  expect(disk.files.has(own.id)).toBe(true);
+  expect(asked.findIndex((x) => x.endsWith(own.id)), 'før listen skrives').toBeLessThan(asked.findIndex((x) => x.includes('/upload/')));
 });
 
 test('bruddet nett gir ingen halv kopi, og prøves igjen', async ({ p, site, context }) => {

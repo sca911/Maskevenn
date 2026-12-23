@@ -1304,10 +1304,9 @@
   /* ---------- Automatisk kopi i Google Disk ---------- */
 
   /* Frivillig. Hver enhet skriver sine egne lister, én per dag, så en ny eller tom telefon aldri skriver over
-     kopien fra en annen. PDF-er og bilder ligger som egne filer og lastes opp én gang. Appen sletter aldri filer
-     i Google Disk, bare sine egne lister når det er flere enn DISK_KEEP av dem.
-     Det som huskes her, hører til enheten og er ikke med i kopiene: { enhet, epost, sist, sum, feil }. */
-  const DISK = `${KEY}-disk`, DISK_KEEP = 30, WEEK = 7 * 864e5;
+     kopien fra en annen. PDF-er og bilder ligger som egne filer og lastes opp én gang. Se diskTidy for hva som slettes.
+     Det som huskes her, hører til enheten og er ikke med i kopiene: { enhet, epost, sist, sum, feil, ryddet }. */
+  const DISK = `${KEY}-disk`, DISK_KEEP = 30, WEEK = 7 * 864e5, MONTH = 30 * 864e5;
   function diskState() {
     try { const d = JSON.parse(localStorage.getItem(DISK)); return d?.enhet ? d : null; } catch { return null; }
   }
@@ -1325,7 +1324,7 @@
   };
   const diskErr = (e) => DISK_ERR[e.message] || 'Noe gikk galt. Ingenting på denne enheten er endret.';
 
-  let diskTimer = 0, diskJob = null, diskWait = 0, diskFiles = null; // diskFiles: det som ligger der, hentes én gang
+  let diskTimer = 0, diskJob = null, diskWait = 0, diskFiles = null, diskRead = 0; // diskFiles: det som ligger der, hentes på nytt hver time
   // Kopierer litt etter siste endring, men ikke oftere enn hvert annet minutt.
   function diskSoon(wait = 20000) {
     const d = diskState();
@@ -1363,11 +1362,13 @@
     if (!worth(s) && s.projects.length < 2 && !s.trash.length) return null; // tom app
     const sum = await sumOf(s);
     if (sum === d.sum && !d.feil && Date.now() - d.sist < WEEK) return null;
-    diskFiles ??= await Disk.list();
-    const all = diskFiles, have = new Set(all.map((f) => f.appProperties?.id));
+    if (!diskFiles || Math.abs(Date.now() - diskRead) > 36e5) { diskFiles = await Disk.list(); diskRead = Date.now(); }
+    const all = diskFiles, have = new Map(all.map((f) => [f.appProperties?.id, f]));
     let full = null;
     for (const id of fileIds(s)) {
-      if (have.has(id)) continue;
+      const there = have.get(id);
+      if (there?.appProperties.ubrukt) there.appProperties = (await Disk.label(there.id, { ubrukt: null })).appProperties; // i bruk igjen
+      if (there) continue;
       const f = await getAny(id);
       if (!f) continue; // filen mangler på enheten også
       try {
@@ -1381,9 +1382,45 @@
     const old = today && Number(today.appProperties.antall) <= antall ? today : null;
     const file = await Disk.put({ id: old?.id, name: `liste-${dag}.json`, props: { slag: 'liste', enhet: d.enhet, dag, antall: String(antall) }, blob: new Blob([text], { type: 'application/json' }) });
     if (old) Object.assign(old, file); else { all.push(file); mine.unshift(file); }
+    const { ryddet = 0 } = d;
+    if (Math.abs(Date.now() - ryddet) > WEEK) {
+      note({ ryddet: Date.now() });
+      // Rydding som ikke går, skal ikke stoppe kopien. Den prøves igjen neste dag.
+      await diskTidy(d.enhet, Date.parse(file.modifiedTime)).catch(() => note({ ryddet: Date.now() - WEEK + DAY }));
+      diskFiles = null;
+    }
     if (full) throw full;
-    for (const f of mine.slice(DISK_KEEP)) { await Disk.remove(f.id); all.splice(all.indexOf(f), 1); }
     return { sist: Date.now(), sum };
+  }
+  /* Rydder én gang i uken. Egne lister slettes når de er over 30 dager gamle og det finnes minst DISK_KEEP nyere.
+     En PDF eller et bilde som ingen liste fra noen enhet nevner, merkes først, og slettes når merket er 30 dager
+     gammelt. Kan én liste ikke leses, slettes ingenting. Tiden er Googles, så feil klokke på telefonen ikke teller. */
+  async function diskTidy(enhet, now) {
+    let all = await Disk.list();
+    for (const f of lists(all).filter((x) => x.appProperties.enhet === enhet).slice(DISK_KEEP)) {
+      if (now - Date.parse(f.modifiedTime) > MONTH) await Disk.remove(f.id);
+    }
+    all = await Disk.list();
+    const stamp = (x) => lists(x).map((f) => f.id + f.modifiedTime).sort().join();
+    const before = stamp(all), texts = [];
+    if (!before || all.some((f) => !['liste', 'fil'].includes(f.appProperties?.slag))) return; // noe en nyere utgave har lagt der
+    for (const f of lists(all)) {
+      const text = await (await Disk.get(f.id)).text();
+      if (!Array.isArray(JSON.parse(text)?.projects)) throw new Error('google');
+      texts.push(text);
+    }
+    const used = (f) => texts.some((t) => t.includes(JSON.stringify(f.appProperties.id)));
+    const old = [];
+    for (const f of all.filter((x) => x.appProperties.slag === 'fil')) {
+      const since = Number(f.appProperties.ubrukt) || 0;
+      if (used(f)) { if (since) await Disk.label(f.id, { ubrukt: null }); } else if (!since) await Disk.label(f.id, { ubrukt: String(now) });
+      else if (now - since > MONTH) old.push(f.id);
+    }
+    if (!old.length) return;
+    // En annen enhet kan ha tatt kopi imens. Da venter slettingen til neste gang.
+    all = await Disk.list();
+    if (stamp(all) !== before) return;
+    for (const f of all) if (old.includes(f.id) && f.appProperties.ubrukt) await Disk.remove(f.id);
   }
 
   // Den øverste delen av dialogen Sikkerhetskopi.
@@ -1409,6 +1446,7 @@
     try {
       const epost = await Disk.email(); // virker bare når innloggingen er i orden
       diskFiles = await Disk.list();
+      diskRead = Date.now();
       const old = diskState();
       setDisk({ enhet: uid() + uid(), sist: 0, sum: '', ...(old?.epost === epost ? old : {}), epost, feil: '' });
     } catch (e) { diskFiles = null; toast(`Google Disk ble ikke koblet til. ${diskErr(e)}`); return; }

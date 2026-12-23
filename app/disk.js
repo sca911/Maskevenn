@@ -52,9 +52,11 @@ const Disk = (() => {
     return file;
   }
   const get = async (id) => { const a = await call(`${FILES}/${id}?alt=media`, {}, 15 * MINUTE); try { return await a.blob(); } catch { throw new Error('nett'); } };
+  // Endrer bare merkelappene på en fil. null tar bort en merkelapp.
+  const label = async (id, props) => (await call(`${FILES}/${id}?fields=appProperties`, { method: 'PATCH', headers: { 'Content-Type': 'application/json; charset=UTF-8' }, body: JSON.stringify({ appProperties: props }) })).json();
   const remove = (id) => call(`${FILES}/${id}`, { method: 'DELETE' });
   const email = async () => (await (await call('https://www.googleapis.com/drive/v3/about?fields=user(emailAddress)')).json()).user?.emailAddress || '';
   const forget = () => { key = ''; until = 0; };
 
-  return { server, list, put, get, remove, email, forget };
+  return { server, list, put, get, label, remove, email, forget };
 })();

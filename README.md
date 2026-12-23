@@ -17,7 +17,8 @@ Frivillig. Telefonen sender kopien rett til den skjulte appmappen i brukerens Go
 - Krever hemmelighetene `DB_HOST`, `DB_NAME`, `DB_USERNAME`, `DB_PASSWORD`, `GOOGLE_CLIENT_ID` og `GOOGLE_CLIENT_SECRET`. Utrullingen legger dem i `/maskevenn-privat/`, utenfor nettsiden. Mangler noe, vises ikke valget i appen, og resten virker som før.
 - Hos Google må appen være publisert (External, In production), med `https://maskevenn.scadev.no/konto.php` som redirect URI.
 - Tabellen lages av seg selv. Krypteringsnøkkelen lages av `GOOGLE_CLIENT_SECRET`, så byttes den, må alle logge inn på nytt. Kopiene blir liggende.
-- Hver enhet har sine egne lister, én per dag i 30 dager. En tom app tar aldri kopi. Er det blitt færre prosjekter, skrives det en ny liste i stedet for å oppdatere dagens. PDF-er og bilder slettes aldri fra Google Disk av appen.
+- Hver enhet har sine egne lister, én per dag. De 30 siste beholdes, og alle som er under 30 dager gamle. En tom app tar aldri kopi. Er det blitt færre prosjekter, skrives det en ny liste i stedet for å oppdatere dagens.
+- En PDF eller et bilde slettes fra Google Disk når ingen liste fra noen enhet har nevnt filen på minst 30 dager. Det ryddes én gang i uken. Kan én liste ikke leses, slettes ingenting. Legges det en ny type fil i mappen, må den ha en egen `slag`, så eldre utgaver lar være å rydde.
 - `maskevenn-disk` i localStorage husker enheten og siste kopi. Det er ikke med i kopiene.
 - Endres hva som lagres eller hvor, må `app/personvern.html` rettes.
 
