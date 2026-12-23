@@ -15,6 +15,7 @@ Krever hemmelighetene `FTP_SERVER`, `FTP_USERNAME` og `FTP_PASSWORD` under Setti
 - `app/felling.js`: regnestykkene
 - `app/app.js`: skjermbilder og lagring (localStorage for tall, IndexedDB for filer)
 - `app/style.css`: utseende
+- `app/pdfjs/`: PDF.js fra Mozilla (Apache 2.0), lager miniatyrbilder av PDF-er på enheten
 - `app/sw.js`: bruk uten nett. Versjonen settes av utrullingen.
 
 Kjør testene med `node --test test/*.test.js`. Prøv lokalt med `python3 -m http.server` i `app/`.

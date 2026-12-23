@@ -163,8 +163,62 @@
   // og lar alt ligge hvis prosjektlisten ikke lot seg lese.
   async function tidyFiles() {
     if (!loadedOk) return;
-    const inUse = new Set(S.projects.flatMap((p) => p.patterns.map((x) => x.id)));
+    const inUse = new Set(S.projects.flatMap((p) => p.patterns.flatMap((x) => [x.id, thumbId(x.id)])));
     for (const id of await files('readonly', (st) => st.getAllKeys())) if (!inUse.has(id)) await files('readwrite', (st) => st.delete(id));
+  }
+
+  /* Miniatyrbilder: lages én gang på enheten og ligger ved siden av filen. */
+  const thumbId = (id) => `bilde:${id}`;
+  const thumbs = new Map(); // id til bildedata, tom tekst når det ikke lot seg lage
+  let pdfLib = null;
+  async function pdfPage(data) {
+    pdfLib ??= import('./pdfjs/pdf.js').catch((e) => { pdfLib = null; throw e; });
+    const lib = await pdfLib;
+    lib.GlobalWorkerOptions.workerSrc = new URL('pdfjs/pdf.worker.js', document.baseURI).href;
+    const job = lib.getDocument({ data: data.slice(0), wasmUrl: new URL('pdfjs/', document.baseURI).href });
+    try {
+      const page = await (await job.promise).getPage(1);
+      const box = page.getViewport({ scale: 1 });
+      const viewport = page.getViewport({ scale: 240 / box.width });
+      const canvas = document.createElement('canvas');
+      canvas.width = 240;
+      canvas.height = Math.min(480, Math.round(viewport.height));
+      await page.render({ canvas, viewport, background: '#fff' }).promise;
+      return canvas;
+    } finally { job.destroy(); }
+  }
+  async function picture(data, type) {
+    const img = await createImageBitmap(new Blob([data], { type }));
+    const canvas = document.createElement('canvas');
+    canvas.width = 240;
+    canvas.height = Math.max(1, Math.min(480, Math.round((240 * img.height) / img.width)));
+    const c = canvas.getContext('2d');
+    c.fillStyle = '#fff';
+    c.fillRect(0, 0, canvas.width, canvas.height);
+    c.drawImage(img, 0, 0, 240, (240 * img.height) / img.width);
+    img.close();
+    return canvas;
+  }
+  let thumbsBusy = false, thumbsAgain = false;
+  async function makeThumbs() {
+    if (thumbsBusy) { thumbsAgain = true; return; }
+    thumbsBusy = true;
+    for (const { id, kind } of S.projects.flatMap((p) => p.patterns)) {
+      if (kind !== 'fil' || thumbs.has(id)) continue;
+      let url = '';
+      try {
+        url = (await getFile(thumbId(id)))?.url || '';
+        if (!url) {
+          const f = await getFile(id);
+          url = (await (f.type === 'application/pdf' ? pdfPage(f.data) : picture(f.data, f.type))).toDataURL('image/jpeg', 0.8);
+          await putFile({ id: thumbId(id), url });
+        }
+      } catch { /* Uten nett, passordbeskyttet eller ødelagt fil: vis et enkelt merke. Prøves igjen ved neste oppstart. */ }
+      thumbs.set(id, url);
+      if (url) document.querySelectorAll(`[data-thumb="${CSS.escape(id)}"]`).forEach((e) => { e.innerHTML = `<img src="${url}" alt="">`; });
+    }
+    thumbsBusy = false;
+    if (thumbsAgain) { thumbsAgain = false; makeThumbs(); }
   }
 
   const phone = matchMedia('(pointer: coarse)').matches;
@@ -194,9 +248,18 @@
 
   /* ---------- Oversikt ---------- */
 
-  const patternRow = (x) => `<div class="pat"><span>${esc(x.name)}</span>${x.kind === 'lenke'
-    ? `<a class="btn" href="${esc(x.url)}" target="_blank" rel="noopener noreferrer">Åpne lenke</a>`
-    : `<button class="btn" data-do="file" data-id="${esc(x.id)}" data-how="${phone ? 'app' : 'vis'}">${phone ? 'Åpne i app' : 'Åpne'}</button>${phone ? `<button class="btn text" data-do="file" data-id="${esc(x.id)}" data-how="ned">Last ned</button>` : ''}`}</div>`;
+  const linkIcon = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M10 14a4 4 0 0 0 6 .4l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-6-.4l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></svg>';
+  function patternRow(x) {
+    const id = esc(x.id), name = esc(x.name), how = phone ? 'app' : 'vis';
+    const del = `<button class="btn text del" data-do="delpattern" data-id="${id}" aria-label="Slett ${name}">Slett</button>`;
+    if (x.kind === 'lenke') {
+      const link = `href="${esc(x.url)}" target="_blank" rel="noopener noreferrer"`;
+      return `<div class="recipe"><a class="thumb" ${link} tabindex="-1" aria-hidden="true">${linkIcon}</a><div><strong>${name}</strong><div class="rowx"><a class="btn" ${link}>Åpne lenke</a>${del}</div></div></div>`;
+    }
+    const url = thumbs.get(x.id);
+    return `<div class="recipe"><button class="thumb" data-do="file" data-id="${id}" data-how="${how}" data-thumb="${id}" tabindex="-1" aria-hidden="true">${url ? `<img src="${url}" alt="">` : 'Fil'}</button><div><strong>${name}</strong>
+      <div class="rowx"><button class="btn" data-do="file" data-id="${id}" data-how="${how}">${phone ? 'Åpne i app' : 'Åpne'}</button>${phone ? `<button class="btn text" data-do="file" data-id="${id}" data-how="ned">Last ned</button>` : ''}${del}</div></div></div>`;
+  }
 
   function card(p) {
     const w = words(p), n = nowInfo(p);
@@ -327,8 +390,7 @@
         <b>${p.count}</b><span class="cap">${p.count ? `${p.count === 1 ? w.one : w.many} ferdig` : `Trykk når første ${w.one} er ferdig`}</span><span class="knit">${fabric(p)}</span></button>
       <div class="step3 pad"><button class="btn" data-do="minus" ${p.count ? '' : 'disabled'}>Én tilbake</button>
         <button class="btn" data-do="set">Sett tall</button><button class="btn" data-do="reset" ${p.count ? '' : 'disabled'}>Nullstill</button></div>
-      ${nowCard(p, w)}<section class="pats pad" aria-label="Oppskrift">${p.patterns.map(patternRow).join('')}<div class="pat"><button class="btn text" data-do="pattern">${p.patterns.length ? 'Legg til mer' : 'Legg til oppskrift'}</button>
-        ${p.patterns.length ? '<button class="btn text" data-do="patterns">Rediger</button>' : ''}</div></section>${p.items.map((i) => itemRow(p, i, w)).join('')}
+      ${nowCard(p, w)}<section class="pats pad" aria-label="Oppskrift">${p.patterns.map(patternRow).join('')}<div class="pat"><button class="btn text" data-do="pattern">${p.patterns.length ? 'Legg til mer' : 'Legg til oppskrift'}</button></div></section>${p.items.map((i) => itemRow(p, i, w)).join('')}
       <div class="add pad"><button class="btn" data-do="item">Legg til rapport, påminnelse eller teller</button></div>
       ${p.note ? `<div class="note pad">${esc(p.note)}</div>` : ''}`;
   }
@@ -511,9 +573,6 @@
       S.projects.find((x) => x.id === p.id)?.patterns.push(...add);
     }, 'Legg til');
   }
-  function patternsDialog() {
-    dialog('Oppskrifter', `<div>${cur().patterns.map((x) => `<div class="pat"><span>${esc(x.name)}</span><button type="button" class="btn del" data-do="delpattern" data-id="${esc(x.id)}">Slett</button></div>`).join('')}</div>`, null);
-  }
 
   function itemDialog(i) {
     const p = cur(), w = words(p), isNew = !i;
@@ -624,8 +683,7 @@
     },
     edit: (b) => { projectDialog(byId(b.dataset.p)); return false; },
     pattern: (b) => { patternDialog(byId(b.dataset.p)); return false; },
-    patterns: () => { patternsDialog(); return false; },
-    delpattern: (b) => { const p = cur(); close(); change('Oppskriften er slettet', () => { p.patterns = p.patterns.filter((x) => x.id !== b.dataset.id); }); return false; },
+    delpattern: (b) => { const has = (p) => p.patterns.some((x) => x.id === b.dataset.id); change('Oppskriften er slettet', () => { const p = S.projects.find(has); if (p) p.patterns = p.patterns.filter((x) => x.id !== b.dataset.id); }); return false; },
     file: (b) => { openFile(b.dataset.id, b.dataset.how); return false; },
     newproject: () => { projectDialog(); return false; },
     open: (b) => { S.active = b.dataset.id; cur().used = Date.now(); go('teller'); },
@@ -728,6 +786,7 @@
     $('meta[name=theme-color]').content = getComputedStyle(document.documentElement).getPropertyValue('--yarn').trim();
     $('#app').innerHTML = { prosjekter: oversikt, teller: tellerView, felle: felleView }[S.view]();
     for (const v of ['prosjekter', 'teller', 'felle']) $(`#nav-${v}`).toggleAttribute('aria-current', S.view === v);
+    if (S.projects.some((p) => p.patterns.some((x) => x.kind === 'fil' && !thumbs.has(x.id)))) makeThumbs();
     if (key) $(`#app ${key}`)?.focus({ preventScroll: true });
   }
 
