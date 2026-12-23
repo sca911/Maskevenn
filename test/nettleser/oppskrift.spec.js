@@ -28,8 +28,45 @@ test('lagret PDF er den samme når den hentes ut igjen', async ({ p }) => {
   expect(d.suggestedFilename()).toBe(file.name);
   expect(fs.readFileSync(await d.path()).equals(file.buffer)).toBe(true);
   await p.evaluate(() => { navigator.canShare = () => true; navigator.share = async (x) => { window.shared = `${x.files[0].name}|${x.files[0].type}`; }; });
-  await p.click('#dlg [data-how=app]');
+  await expect(p.locator('#toast')).toContainText('Lastet ned');
+  await p.click('[data-do=menu]');
+  await p.click('#dlg [data-how=les]');
+  await p.click('#dlg [data-how=del]');
   await expect.poll(() => p.evaluate(() => window.shared)).toBe('Selbu vott.pdf|application/pdf');
+});
+
+test('oppskriften leses i appen, uten delingsmenyen, og husker stedet', async ({ p, context }) => {
+  await addPattern(p, { file: pdf() });
+  await skip(p);
+  await p.evaluate(() => { navigator.canShare = () => true; navigator.share = async () => { window.shared = true; }; });
+  await p.click('.card .face');
+  await p.click('.top >> text=Oppskrift');
+  await expect(p.locator('.leaf')).toHaveCount(14);
+  await expect(p.locator('.leaf[data-n="1"] canvas')).toBeVisible();
+  expect(await p.locator('.leaf canvas').count(), 'bare sidene i nærheten er tegnet').toBeLessThan(6);
+  await p.click('[data-read=inn]');
+  await expect.poll(() => p.evaluate(() => { const r = document.querySelector('#read'); return r.scrollWidth > r.clientWidth * 1.4; })).toBe(true);
+  await p.evaluate(() => document.querySelector('.leaf[data-n="7"]').scrollIntoView());
+  await expect(p.locator('.leaf[data-n="7"] canvas')).toBeVisible();
+  await expect.poll(() => p.evaluate(() => Object.values(JSON.parse(localStorage.getItem('maskevenn-lest') || '{}'))[0]?.at)).toBeGreaterThan(0.4);
+  expect(await p.evaluate(() => window.shared)).toBeUndefined();
+  await p.goBack();
+  await expect(dlg(p)).toBeHidden();
+  await expect(p.locator('.tap')).toBeVisible();
+  // Uten nett, i en app som er startet på nytt.
+  await p.evaluate(() => navigator.serviceWorker.ready.then(() => {}));
+  await context.setOffline(true);
+  await p.reload();
+  await p.click('.top >> text=Oppskrift');
+  await expect(p.locator('.leaf[data-n="7"] canvas')).toBeInViewport();
+});
+
+test('bilde som oppskrift kan leses', async ({ p }) => {
+  await addPattern(p, { file: FOTO });
+  await skip(p);
+  await p.click('.card .face');
+  await p.click('.recipe [data-how=les] >> nth=0');
+  await expect(p.locator('.leaf canvas')).toBeVisible();
 });
 
 test('slettet oppskrift kan angres, og filen er der fortsatt', async ({ p }) => {

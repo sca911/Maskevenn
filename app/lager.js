@@ -2,7 +2,7 @@
 // Rene funksjoner uten tilgang til siden, så de kan testes alene.
 'use strict';
 const Lager = (() => {
-  const VERSION = 3;
+  const VERSION = 4;
   const YARNS = { tyttebaer: 'Tyttebær', fjord: 'Fjord', gran: 'Gran', lupin: 'Lupin', rust: 'Rust', skifer: 'Skifer' };
   // Verktøyene som passer til det man strikker. Alle har felletypene i tillegg.
   const TYPES = {
@@ -86,7 +86,7 @@ const Lager = (() => {
       goal: int(p.goal, 0, 99999, 0),
       note: str(p.note, 6000),
       items: items.map((i) => ({
-        ...i, id: str(i.id, 40) || uid(), name: str(i.name, 80), every: int(i.every, 1, 9999, 1),
+        ...i, id: str(i.id, 40) || uid(), name: str(i.name, 80), text: str(i.text, 600), every: int(i.every, 1, 9999, 1),
         from: int(i.from, 1, 99999, 1), times: int(i.times, 0, 9999, 0), count: int(i.count, 0, 99999, 0),
       })),
       plan: Array.isArray(p.plan?.rounds) && p.plan.rounds.length ? {

@@ -377,36 +377,117 @@
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 60000);
   }
-  // Mobil: delingsmenyen lar deg velge PDF-appen. Ellers lastes filen ned, og telefonen åpner den i standardappen.
+  // En nettside kan ikke be Android åpne en fil i en bestemt app. Derfor leses oppskriften her,
+  // og den kan deles eller lastes ned for den som vil bruke en annen app.
   async function openFile(id, how) {
+    if (how === 'les') { readDialog(id); return; }
     let f;
     try { f = await getFile(id); } catch { f = null; }
     if (!f) { close(); toast('Filen ligger ikke på denne enheten. Last den opp på nytt.'); return; }
     const file = new File([f.data], f.name, { type: f.type });
-    if (how === 'app' && navigator.canShare?.({ files: [file] })) {
+    if (how === 'del' && navigator.canShare?.({ files: [file] })) {
       try { await navigator.share({ files: [file] }); return; } catch (e) { if (e.name === 'AbortError') return; }
     }
-    if (how === 'vis') {
-      const url = URL.createObjectURL(file);
-      if (window.open(url)) { setTimeout(() => URL.revokeObjectURL(url), 600000); return; }
-      URL.revokeObjectURL(url);
-    }
     download(file, f.name);
+    if (phone) { close(); toast('Lastet ned. Trykk på varselet fra nettleseren for å åpne den i en annen app.'); }
+  }
+
+  /* ---------- Leseren: oppskriften i full skjerm ---------- */
+
+  // Hvor langt man har lest, per fil. Ligger for seg selv, så det ikke rører prosjektene.
+  const READ = `${KEY}-lest`;
+  const readPlaces = () => { try { return JSON.parse(localStorage.getItem(READ)) || {}; } catch { return {}; } };
+  function savePlace(id, place) {
+    try { localStorage.setItem(READ, JSON.stringify({ ...readPlaces(), [id]: place })); } catch { /* fullt lager, stedet huskes ikke */ }
+  }
+  const ZOOM = [1, 1.5, 2, 3];
+  async function readDialog(id) {
+    closePdf();
+    const x = S.projects.flatMap((p) => p.patterns).find((y) => y.id === id);
+    if (!x) return;
+    const tool = (act, name, d) => `<button type="button" class="round" data-read="${act}" aria-label="${name}">${icon(d)}</button>`;
+    dialog(esc(x.name), `<p class="pmsg" role="status">Åpner oppskriften …</p><div class="read" id="read" tabindex="0"><div class="sheets"></div></div>`, null);
+    $('#dlg').classList.add('full');
+    $('#dlg .end').innerHTML = `<button type="button" class="btn" data-do="close">Lukk</button><span class="grow"></span>${tool('ut', 'Mindre', 'M5 12H19')}${tool('inn', 'Større', 'M12 5V19M5 12H19')}<button type="button" class="btn" data-do="file" data-how="del" data-id="${esc(id)}">Del</button>`;
+    const box = $('#read'), sheets = box.firstChild, msg = box.previousElementSibling, here = () => box.isConnected;
+    const place = { at: 0, zoom: 0, ...readPlaces()[id] };
+    let f = null;
+    try { f = await getFile(id); } catch { /* meldes under */ }
+    if (!here()) return;
+    if (!f) { msg.textContent = 'Filen ligger ikke på denne enheten. Last den opp på nytt.'; return; }
+    try {
+      let shapes, draw;
+      if (f.type === 'application/pdf') {
+        const job = await openPdf(f.data);
+        if (!here()) { job.destroy(); return; }
+        pdfJobs.add(job);
+        const doc = await job.promise;
+        shapes = [];
+        for (let n = 1; n <= doc.numPages; n++) { const v = (await doc.getPage(n)).getViewport({ scale: 1 }); shapes.push(v.width / v.height); }
+        draw = (n, width) => drawPage(doc, n, width, 8000);
+      } else {
+        const img = await picture(f.data, f.type, 4000, 8000);
+        shapes = [img.width / img.height];
+        draw = async () => img;
+      }
+      if (!here()) return;
+      msg.textContent = '';
+      sheets.innerHTML = shapes.map((v, i) => `<div class="leaf" data-n="${i + 1}" role="img" aria-label="Side ${i + 1} av ${shapes.length}" style="aspect-ratio:${v.toFixed(4)}"></div>`).join('');
+      // Bare sidene rundt det man ser på, er tegnet. Ellers ville lange oppskrifter fylt minnet.
+      const near = new Set();
+      let queue = Promise.resolve();
+      const paint = (leaf) => {
+        const width = Math.min(3000, Math.round(leaf.clientWidth * Math.min(3, devicePixelRatio || 1)));
+        queue = queue.then(async () => {
+          if (!here() || !near.has(leaf) || Number(leaf.dataset.width) >= width) return;
+          const canvas = await draw(Number(leaf.dataset.n), width);
+          if (near.has(leaf)) { leaf.replaceChildren(canvas); leaf.dataset.width = width; }
+        }).catch(() => { if (here()) msg.textContent = 'Fikk ikke tegnet alle sidene.'; });
+      };
+      const zoom = () => {
+        const at = box.scrollTop / (sheets.offsetHeight || 1), mid = (box.scrollLeft + box.clientWidth / 2) / (sheets.offsetWidth || 1);
+        sheets.style.width = `${ZOOM[place.zoom] * 100}%`;
+        box.scrollTop = at * sheets.offsetHeight;
+        box.scrollLeft = mid * sheets.offsetWidth - box.clientWidth / 2;
+        $('[data-read=ut]').disabled = place.zoom === 0;
+        $('[data-read=inn]').disabled = place.zoom === ZOOM.length - 1;
+        near.forEach(paint);
+      };
+      place.zoom = Math.min(ZOOM.length - 1, Math.max(0, Number(place.zoom) || 0));
+      zoom();
+      box.scrollTop = place.at * sheets.offsetHeight;
+      const seen = new IntersectionObserver((list) => list.forEach(({ target, isIntersecting }) => {
+        if (isIntersecting) { near.add(target); paint(target); } else { near.delete(target); target.replaceChildren(); delete target.dataset.width; }
+      }), { root: box, rootMargin: '100% 0px' });
+      sheets.querySelectorAll('.leaf').forEach((leaf) => seen.observe(leaf));
+      let timer;
+      box.addEventListener('scroll', () => {
+        clearTimeout(timer);
+        timer = setTimeout(() => { if (here()) { place.at = box.scrollTop / sheets.offsetHeight; savePlace(id, place); } }, 150);
+      });
+      $('#dlg .end').addEventListener('click', (e) => {
+        const b = e.target.closest('[data-read]');
+        if (!b) return;
+        place.zoom += b.dataset.read === 'inn' ? 1 : -1;
+        zoom();
+        savePlace(id, place);
+      });
+    } catch { if (here()) msg.textContent = 'Fikk ikke åpnet oppskriften. Prøv «Del» for å bruke en annen app.'; }
   }
 
   /* ---------- Oversikt ---------- */
 
   const linkIcon = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M10 14a4 4 0 0 0 6 .4l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-6-.4l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></svg>';
   function patternRow(x) {
-    const id = esc(x.id), name = esc(x.name), how = phone ? 'app' : 'vis';
+    const id = esc(x.id), name = esc(x.name);
     const del = `<button class="btn text del" data-do="delpattern" data-id="${id}" aria-label="Slett ${name}">Slett</button>`;
     if (x.kind === 'lenke') {
       const link = `href="${esc(x.url)}" target="_blank" rel="noopener noreferrer"`;
       return `<div class="recipe"><a class="thumb" ${link} tabindex="-1" aria-hidden="true">${linkIcon}</a><div><strong>${name}</strong><div class="rowx"><a class="btn" ${link}>Åpne lenke</a>${del}</div></div></div>`;
     }
     const url = thumbs.get(x.id);
-    return `<div class="recipe"><button class="thumb" data-do="file" data-id="${id}" data-how="${how}" data-thumb="${id}" tabindex="-1" aria-hidden="true">${url ? `<img src="${url}" alt="">` : 'Fil'}</button><div><strong>${name}</strong>
-      <div class="rowx"><button class="btn" data-do="file" data-id="${id}" data-how="${how}">${phone ? 'Åpne i app' : 'Åpne'}</button>${phone ? `<button class="btn text" data-do="file" data-id="${id}" data-how="ned">Last ned</button>` : ''}${del}</div></div></div>`;
+    return `<div class="recipe"><button class="thumb" data-do="file" data-id="${id}" data-how="les" data-thumb="${id}" tabindex="-1" aria-hidden="true">${url ? `<img src="${url}" alt="">` : 'Fil'}</button><div><strong>${name}</strong>
+      <div class="rowx"><button class="btn" data-do="file" data-id="${id}" data-how="les">Les</button><button class="btn text" data-do="file" data-id="${id}" data-how="ned">Last ned</button>${del}</div></div></div>`;
   }
 
   // Tegningen som vises til prosjektet har fått eget bilde.
@@ -421,20 +502,20 @@
   const art = (p) => (p.photo ? `<img class="photo" data-photo="${esc(p.photo)}" src="${photos.get(p.photo) || 'data:,'}" alt="">` : `<svg viewBox="0 0 200 136" aria-hidden="true">${ART[p.type]}</svg>`);
   const dots = '<svg width="20" height="20" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><circle cx="4" cy="10" r="2"/><circle cx="10" cy="10" r="2"/><circle cx="16" cy="10" r="2"/></svg>';
 
-  // Det siste prosjektet vises stort, resten som rader.
+  // Det siste prosjektet vises stort øverst, og står i listen sammen med de andre.
   function card(p, big) {
     const w = words(p), n = nowInfo(p);
     let status = n.plan?.round ? `${p.plan.title}: ${n.plan.k + 1} av ${p.plan.rounds.length}` : p.goal ? `${Math.min(p.count, p.goal)} av ${amount(p.goal, w)}` : big ? '' : TYPES[p.type][0];
     if (p.done) status = 'Ferdig strikket';
     return `<article class="card${big ? ' big' : ''}" data-yarn="${p.yarn}"><button class="face" data-do="open" data-id="${esc(p.id)}" aria-label="Åpne ${esc(p.name)}, ${amount(p.count, w)} ferdig">
       <span class="art">${art(p)}</span><span class="who"><strong>${esc(p.name)}</strong>${status ? `<small>${esc(status)}</small>` : ''}</span><span class="n"><b>${p.count}</b><small> ${p.count === 1 ? w.one : w.many} ferdig</small></span>${big ? '<span class="go">Strikk videre</span>' : ''}</button>
-      <button class="more" data-do="menu" data-p="${esc(p.id)}" aria-label="Mer om ${esc(p.name)}">${dots}</button></article>`;
+      <button class="more" data-do="menu" data-p="${esc(p.id)}" aria-label="Mer om ${esc(p.name)}">${dots}</button>${big && p.count ? `<button class="btn finish" data-do="finish" data-p="${esc(p.id)}">Fullfør prosjektet</button>` : ''}</article>`;
   }
   // Alt som gjelder ett prosjekt, uten å måtte åpne telleren.
   function menuDialog(p) {
     const line = (act, name) => `<button type="button" class="line" data-do="${act}" data-p="${esc(p.id)}">${name}</button>`;
     dialog(esc(p.name), `${p.patterns.length ? `<div class="pats">${p.patterns.map(patternRow).join('')}</div>` : ''}
-      <div>${line('pattern', 'Legg til oppskrift')}${line('photo', p.photo ? 'Bytt prosjektbilde' : 'Velg prosjektbilde')}${line('edit', 'Endre prosjektet')}${line('archive', p.done ? 'Ta ut av arkivet' : 'Flytt til arkivet')}</div>`, null);
+      <div>${line('pattern', 'Legg til oppskrift')}${line('photo', p.photo ? 'Bytt prosjektbilde' : 'Velg prosjektbilde')}${line('edit', 'Endre prosjektet')}${p.done ? line('archive', 'Strikk videre på det') : line('finish', 'Fullfør prosjektet')}</div>`, null);
     makeThumbs();
   }
   const DAY = 864e5;
@@ -450,18 +531,65 @@
   const byUsed = (done) => S.projects.filter((p) => p.done === done).sort((a, b) => b.used - a.used);
   function oversikt() {
     const on = byUsed(false), done = byUsed(true).length;
-    const link = (act, name, n = '', extra = '') => `<button class="line" data-do="${act}" ${extra}><span>${name}</span><b>${n}</b></button>`;
-    return `<div class="head pad"><div class="title"><h1>Mine prosjekter</h1><button class="round" data-do="newproject" aria-label="Nytt prosjekt">${icon('M12 5V19M5 12H19')}</button></div></div>
+    return `<div class="head pad"><div class="title"><h1>Mine prosjekter</h1><div class="rowx"><button class="round" data-do="more" aria-label="Papirkurv og sikkerhetskopi">${dots}</button><button class="round" data-do="newproject" aria-label="Nytt prosjekt">${icon('M12 5V19M5 12H19')}</button></div></div></div>
       <div class="panel pad">${backupNotice()}
-      ${on.length ? `<div class="cards">${on.map((p, i) => card(p, !i)).join('')}</div>` : '<p>Alt er ferdig strikket. Lag et nytt prosjekt når du legger opp igjen.</p>'}
-      <div>${link('view', 'Strikkefasthet', '', 'data-v="fasthet"')}${link('view', 'Arkiv med ferdige prosjekter', done || '', 'data-v="arkiv"')}${link('trash', 'Papirkurv', S.trash.length || '')}${link('backup', 'Sikkerhetskopi')}</div>
+      ${on.length ? `<div class="cards">${card(on[0], true)}</div>` : '<p>Alt er ferdig strikket. Lag et nytt prosjekt når du legger opp igjen.</p>'}
+      ${on.length > 1 ? `<h2>Alle prosjekter</h2><div class="box all">${on.map((p) => card(p)).join('')}</div>` : ''}
+      ${done ? `<div class="box"><button class="line" data-do="view" data-v="arkiv"><span>Ferdige prosjekter</span><b>${done}</b></button></div>` : ''}
       ${installed ? '' : `<p><small>Legg Maskevenn på hjemskjermen før du begynner å telle. iPhone: Del, og så «Legg til på Hjem-skjerm» i Safari. Android: menyen i Chrome, og så «Installer app».</small></p>`}</div>`;
+  }
+  function moreDialog() {
+    const link = (act, name, n = '', extra = '') => `<button type="button" class="line" data-do="${act}" ${extra}><span>${name}</span><b>${n}</b></button>`;
+    dialog('Mer', `<div>${link('view', 'Ferdige prosjekter', byUsed(true).length || '', 'data-v="arkiv"')}${link('trash', 'Papirkurv', S.trash.length || '')}${link('backup', 'Sikkerhetskopi')}</div>`, null);
   }
   const icon = (d) => `<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${d}"/></svg>`;
   const back = `<button class="backto" data-do="view" data-v="prosjekter" aria-label="Til prosjektene">${icon('M15 5L8 12L15 19')}</button>`;
   function arkivView() {
     const done = byUsed(true);
-    return `<div class="top pad">${back}<h1>Arkiv</h1></div><div class="panel pad">${done.length ? `<div class="cards">${done.map((p) => card(p)).join('')}</div>` : '<p>Arkivet er tomt. Velg «Flytt til arkivet» under de tre prikkene når det er ferdig strikket. Alt i prosjektet blir med.</p>'}</div>`;
+    return `<div class="top pad">${back}<h1>Ferdige prosjekter</h1></div><div class="panel pad">${done.length ? `<div class="box all">${done.map((p) => card(p)).join('')}</div>` : '<p>Ingen ferdige ennå. Velg «Fullfør prosjektet» når siste maske er felt. Alt i prosjektet blir med.</p>'}</div>`;
+  }
+
+  /* ---------- Fullføre et prosjekt ---------- */
+
+  function doneDialog(p) {
+    const next = byUsed(false).slice(0, 3);
+    dialog('Gratulerer!', `<div class="done" data-yarn="${p.yarn}"><span class="art">${art(p)}</span><p><strong>${esc(p.name)}</strong> er ferdig strikket.</p><p class="threads">Husk å feste trådene.</p></div>
+      <h3>Hva blir det neste?</h3><div>${next.map((x) => `<button type="button" class="line" data-do="open" data-id="${esc(x.id)}"><span>Strikk videre på «${esc(x.name)}»</span></button>`).join('')}<button type="button" class="line" data-do="newproject"><span>Start et nytt prosjekt</span></button></div>`,
+    null, '', `<button type="button" class="btn text" data-do="unfinish" data-p="${esc(p.id)}">Angre</button>`);
+    showPhotos();
+    confetti();
+  }
+  // Garn i farger som drysser ned i et par sekunder. Vises ikke for den som har slått av bevegelse på telefonen.
+  function confetti() {
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const c = document.createElement('canvas');
+    c.className = 'confetti';
+    c.setAttribute('aria-hidden', 'true');
+    $('#dlg').append(c);
+    const W = innerWidth, H = innerHeight, k = Math.min(2, devicePixelRatio || 1), ctx = c.getContext('2d');
+    c.width = W * k;
+    c.height = H * k;
+    ctx.scale(k, k);
+    ctx.lineCap = 'round';
+    const colours = ['#d79aa0', '#9db7d3', '#8fae97', '#a99bcb', '#f0be8d', '#f6e3e3'];
+    const bits = Array.from({ length: 90 }, (_, i) => ({ x: Math.random() * W, y: -20 - Math.random() * H * 0.5, v: H * (0.35 + Math.random() * 0.3), turn: Math.random() * 6, spin: 2 + Math.random() * 4, size: 5 + Math.random() * 5, yarn: i % 3 === 0, colour: colours[i % colours.length] }));
+    const LAST = 3200, start = performance.now();
+    const step = (now) => {
+      const t = now - start;
+      if (!c.isConnected || t > LAST) { c.remove(); return; }
+      ctx.clearRect(0, 0, W, H);
+      ctx.globalAlpha = Math.min(1, (LAST - t) / 700);
+      for (const b of bits) {
+        const a = b.turn + (b.spin * t) / 1000;
+        ctx.save();
+        ctx.translate(b.x + Math.sin(a) * 14, b.y + (b.v * t) / 1000);
+        ctx.rotate(a);
+        if (b.yarn) { ctx.strokeStyle = b.colour; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(0, 0, b.size, 0, 4); ctx.stroke(); } else { ctx.fillStyle = b.colour; ctx.fillRect(-b.size / 2, -b.size / 3, b.size, b.size / 1.5); }
+        ctx.restore();
+      }
+      requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
   }
 
   /* ---------- Papirkurv ---------- */
@@ -480,8 +608,13 @@
     }).join('')}</div>` : '<p>Papirkurven er tom. Slettede prosjekter og oppskrifter havner her i 30 dager.</p>', null);
   }
 
-  /* ---------- Strikkefasthet: verktøy utenfor prosjektene ---------- */
+  /* ---------- Strikkefasthet: del av guiden, men hører ikke til et prosjekt ---------- */
 
+  // Øverst i guiden: felle, øke og strikkefasthet.
+  const guideHead = (title, on) => {
+    const part = (id, name, act) => `<button ${act} id="d-${id}" aria-pressed="${on === id}">${name}</button>`;
+    return `<h1>${title}</h1><div class="dir">${part('felle', 'Felle', 'data-do="guide" data-v="jevn"')}${part('oke', 'Øke', 'data-do="guide" data-v="okejevn"')}${part('fasthet', 'Strikkefasthet', 'data-do="view" data-v="fasthet"')}</div>`;
+  };
   const no = (v, d = 1) => v.toLocaleString('nb-NO', { maximumFractionDigits: d });
   function gaugeResult() {
     const f = S.fasthet, over = num(f.over) || 10;
@@ -501,7 +634,7 @@
   }
   function fasthetView() {
     const f = (k, label) => `<label class="f">${label}<input id="t-${k}" data-t="${k}" inputmode="decimal" autocomplete="off" maxlength="6" value="${esc(S.fasthet[k])}"></label>`;
-    return `<div class="top pad">${back}<h1>Strikkefasthet</h1></div><div class="panel pad">
+    return `<div class="head pad">${guideHead('Strikkefasthet', 'fasthet')}</div><div class="panel pad">
       <h2>Oppskriften, på 10 cm</h2><div class="grid">${f('onskM', 'Masker')}${f('onskO', 'Omganger, hvis oppgitt')}</div>
       <h2>Prøvelappen din</h2><div class="grid">${f('minM', 'Masker')}${f('minO', 'Omganger')}${f('over', 'Målt over (cm)')}${f('mm', 'Pinne (mm)')}</div>
       <div class="grid">${f('antall', 'Masker å legge opp, hvis du vil regne om')}</div>
@@ -549,7 +682,7 @@
         out.hit = round.dec > 0 || round.inc > 0;
       } else out.plan = { wait: true };
     }
-    const hits = p.items.filter((i) => i.type === 'minne' && itemInfo(i, r).hit).map((i) => i.name);
+    const hits = p.items.filter((i) => i.type === 'minne' && itemInfo(i, r).hit).map((i) => (i.text ? plain(i.text) : i.name));
     if (hits.length) {
       out.text = `${out.hit ? `${out.text} ` : ''}${hits.join('. ')}`;
       out.hit = true;
@@ -603,9 +736,9 @@
     const s = itemInfo(i, p.count + 1);
     let text;
     if (s.before) text = `Starter på ${w.one} ${i.from}`;
-    else if (s.done) text = `Ferdig, ${i.times} ganger`;
+    else if (s.done) text = i.times === 1 ? 'Ferdig' : `Ferdig, ${i.times} ganger`;
     else if (i.type === 'rapport') text = `Rapport nr. ${s.lap}${i.times ? ` av ${i.times}` : ''}`;
-    else text = s.hit ? `Gjøres på denne ${w.the}${i.times ? `, ${s.lap} av ${i.times}` : ''}` : s.next ? `Neste om ${amount(s.next, w)}` : `Ferdig, ${i.times} ganger`;
+    else text = s.hit ? `Gjøres på denne ${w.the}${i.times > 1 ? `, ${s.lap} av ${i.times}` : ''}` : s.next ? `Neste om ${amount(s.next, w)}` : `Ferdig, ${i.times} ganger`;
     return `<div class="item${s.hit && i.type === 'minne' ? ' hit' : ''}"><div class="grow"><strong>${esc(i.name)}</strong><small>${text}</small></div>
       ${i.type === 'rapport' && s.pos ? `<output aria-label="${w.one} ${s.pos} av ${i.every}">${s.pos}/${i.every}</output>` : ''}${edit}</div>`;
   }
@@ -618,9 +751,9 @@
   const wakeOk = 'wakeLock' in navigator;
   // Én oppskrift åpnes rett fra toppen. Er det flere, velger man i listen.
   function patternTop(p) {
-    const [x, more] = p.patterns, how = phone ? 'app' : 'vis';
+    const [x, more] = p.patterns;
     if (x && !more && x.kind === 'lenke') return `<a class="quiet" href="${esc(x.url)}" target="_blank" rel="noopener noreferrer">Oppskrift</a>`;
-    if (x && !more) return `<button class="quiet" data-do="file" data-id="${esc(x.id)}" data-how="${how}">Oppskrift</button>`;
+    if (x && !more) return `<button class="quiet" data-do="file" data-id="${esc(x.id)}" data-how="les">Oppskrift</button>`;
     return `<button class="quiet" data-do="${x ? 'menu' : 'pattern'}" data-p="${esc(p.id)}">Oppskrift</button>`;
   }
   function tellerView() {
@@ -633,8 +766,9 @@
       <div class="panel pad">${p.items.length ? `<div class="box">${p.items.map((i) => itemRow(p, i, w)).join('')}</div>` : ''}
       ${p.patterns.length ? `<section class="box pats" aria-label="Oppskrift">${p.patterns.map(patternRow).join('')}</section>` : ''}
       ${facts(p, w)}${notes(p) ? `<div class="box note">${esc(notes(p))}</div>` : ''}
-      <div class="add"><button class="line" data-do="item">Legg til rapport, påminnelse eller teller</button><button class="line" data-do="pattern">Legg til oppskrift</button><button class="line" data-do="set">Sett tall</button><button class="line" data-do="reset" ${zero}>Nullstill telleren</button>
-        ${wakeOk ? `<button class="line" data-do="awake" aria-pressed="${S.awake}"><span>Hold skjermen på</span><b>${S.awake ? 'På' : 'Av'}</b></button>` : ''}<button class="line" data-do="edit">Endre prosjektet</button></div></div>`;
+      <div class="add box"><button class="line" data-do="item">Legg til rapport, påminnelse eller teller</button><button class="line" data-do="pattern">Legg til oppskrift</button><button class="line" data-do="set">Sett tall</button><button class="line" data-do="reset" ${zero}>Nullstill telleren</button>
+        ${wakeOk ? `<button class="line" data-do="awake" aria-pressed="${S.awake}"><span>Hold skjermen på</span><b>${S.awake ? 'På' : 'Av'}</b></button>` : ''}<button class="line" data-do="edit">Endre prosjektet</button></div>
+      ${p.done ? '' : `<button class="btn wide" data-do="finish" data-p="${esc(p.id)}">Fullfør prosjektet</button>`}</div>`;
   }
 
   /* ---------- Felle- og økeguide ---------- */
@@ -690,10 +824,24 @@
 
   let drawOpen = false; // om tegningen er foldet ut, huskes mens man endrer tallene
   const drawing = (svg) => `<details data-draw ${drawOpen ? 'open' : ''}><summary>Vis på tegning</summary>${svg}</details>`;
-  const resBox = (big, small) => `<div class="res"><span>Slik gjør du</span><div class="big">${big}</div><small>${small}</small></div>${follow()}`;
+  const resBox = (big, small) => `<div class="res"><span>Slik gjør du</span><div class="big">${big}</div><small>${small}</small></div>${offer.rounds.length > 1 ? follow : later}`;
   const linesOut = (e) => e.lines.map((l) => `<p>${knitText(plain(l))}</p>`).join('');
   let offer = null; // planen «Følg i telleren» legger inn
-  const follow = () => `<button class="btn main" data-do="follow">Bruk i telleren</button>`;
+  const follow = '<button class="btn main" data-do="follow">Følg omgang for omgang i telleren</button>';
+  // Én omgang strikker man rett fra skjermen. Telleren trengs bare når omgangen kommer senere.
+  const later = '<button class="btn" data-do="remind">Husk dette til en senere omgang</button>';
+  function remindDialog() {
+    if (!offer) return;
+    const p = cur(), w = words(p), plan = offer;
+    dialog('Husk til senere', `<p>Telleren viser hva du skal gjøre når du kommer til omgangen.</p>${inp('r-at', `Hvilken ${w.one}?`, p.count + 1, NUM)}`, (d) => {
+      const at = int(d.get('r-at'), 1, 99999, p.count + 1);
+      return () => change(`Lagt i telleren på ${w.one} ${at}`, () => {
+        cur().items.push({ id: uid(), type: 'minne', name: plan.title, text: plan.rounds[0].text, every: 1, from: at, times: 1, count: 0 });
+        go('teller');
+      });
+    }, 'Legg til');
+    $('#r-at').select();
+  }
 
   function result() {
     const g = cur().guide[cur().guide.tab], t = cur().guide.tab, n = (v) => num(v);
@@ -795,7 +943,7 @@
       form: () => form('form'),
       okeform: () => form('okeform'),
     };
-    return `<div class="head pad"><div class="title"><h1>${up ? 'Øke masker' : 'Felle masker'}</h1><div class="dir"><button data-do="tab" data-v="jevn" id="d-felle" aria-pressed="${!up}">Felle</button><button data-do="tab" data-v="okejevn" id="d-oke" aria-pressed="${up}">Øke</button></div></div>
+    return `<div class="head pad">${guideHead(up ? 'Øke masker' : 'Felle masker', up ? 'oke' : 'felle')}
       <p class="sub">For «${esc(cur().name)}»</p>
       <div class="tabs" role="tablist">${tabs.map(([v, n]) => `<button role="tab" id="t-${v}" data-do="tab" data-v="${v}" aria-selected="${v === t}">${n}</button>`).join('')}</div></div>
       <div class="panel pad" role="tabpanel" aria-labelledby="t-${t}">${t === 'typer' ? typer() : t === 'oketyper' ? oketyper() : `${inputs[t]()}<div id="res" class="panel" style="padding:0">${result()}</div>
@@ -808,6 +956,7 @@
   function dialog(title, body, submit, okText = 'Lagre', extra = '', closeText = submit ? 'Avbryt' : 'Lukk') {
     onSubmit = submit;
     $('#dlg').innerHTML = `<form method="dialog"><h2 id="dlg-title">${title}</h2>${body}<div class="end">${extra}<button type="button" class="btn" data-do="close">${closeText}</button>${submit ? `<button class="btn main">${okText}</button>` : ''}</div></form>`;
+    $('#dlg').classList.remove('full');
     if (!$('#dlg').open) $('#dlg').showModal();
     // Navnefeltet får fokus også når dialogen byttes ut i en åpen meny, og markøren står sist.
     $('#p-name')?.focus();
@@ -816,7 +965,7 @@
     $('#dlg').scrollTop = 0;
     settle();
   }
-  const close = () => $('#dlg').close();
+  const close = () => { if ($('#dlg').open) $('#dlg').close(); };
   $('#dlg').addEventListener('close', () => { if (!$('#dlg').open) { $('#dlg').innerHTML = ''; closePdf(); crop = null; } settle(); });
   const inp = (id, label, value, attrs = '') => `<label class="f">${label}<input id="${id}" name="${id}" autocomplete="off" value="${esc(value)}" ${attrs}></label>`;
   const NUM = 'inputmode="numeric" maxlength="5"';
@@ -832,7 +981,7 @@
       <details ${p.garn || p.pinner || p.fastM || p.fastO ? 'open' : ''}><summary>Garn, pinner og strikkefasthet</summary><div class="grid" style="margin-top:10px">${inp('p-garn', 'Garn', p.garn, 'maxlength="120"')}${inp('p-pinner', 'Pinner', p.pinner, 'maxlength="60" placeholder="4 mm rundpinne"')}
         ${inp('p-fastM', 'Masker på 10 cm', p.fastM, 'inputmode="decimal" maxlength="6"')}${inp('p-fastO', 'Omganger på 10 cm', p.fastO, 'inputmode="decimal" maxlength="6"')}</div></details>
       ${isNew ? `<details><summary>Prosjektbilde</summary>${photoFields()}</details><p id="b-msg" role="alert"></p>` : p.photo ? '<fieldset class="seg"><legend>Prosjektbilde</legend><label><input type="radio" name="p-keep" value="1" checked><span>Behold</span></label><label><input type="radio" name="p-keep" value=""><span>Fjern</span></label></fieldset>' : ''}
-      ${isNew ? '' : `<fieldset class="seg"><legend>Status</legend><label><input type="radio" name="p-done" value="" ${p.done ? '' : 'checked'}><span>På pinnene</span></label><label><input type="radio" name="p-done" value="1" ${p.done ? 'checked' : ''}><span>Ferdig, i arkivet</span></label></fieldset>`}`,
+      ${isNew ? '' : `<fieldset class="seg"><legend>Status</legend><label><input type="radio" name="p-done" value="" ${p.done ? '' : 'checked'}><span>På pinnene</span></label><label><input type="radio" name="p-done" value="1" ${p.done ? 'checked' : ''}><span>Ferdig</span></label></fieldset>`}`,
     async (d) => {
       if (isNew) {
         const photo = await photoFromForm();
@@ -994,7 +1143,7 @@
   }
 
   const actions = {
-    view: (b) => { go(b.dataset.v); },
+    view: (b) => { close(); go(b.dataset.v); },
     tab: (b) => { cur().guide.tab = b.dataset.v; },
     plus: () => { count(1); return false; },
     minus: () => { count(-1); return false; },
@@ -1016,7 +1165,24 @@
       awake().then((ok) => { if (ok === false) { S.awake = false; save(); render(); toast('Enheten lot oss ikke holde skjermen på. Strømsparing kan være grunnen.'); } });
     },
     edit: (b) => { projectDialog(byId(b.dataset.p)); return false; },
-    archive: (b) => { const p = byId(b.dataset.p); close(); change(p.done ? 'Tilbake i oversikten' : 'Flyttet til arkivet', () => { p.done = !p.done; }); return false; },
+    archive: (b) => { const p = byId(b.dataset.p); close(); change('Tilbake blant prosjektene', () => { p.done = false; p.used = Date.now(); }); return false; },
+    finish: (b) => {
+      const p = byId(b.dataset.p);
+      dropUndo();
+      p.done = true;
+      const next = byUsed(false)[0];
+      if (next) S.active = next.id;
+      go('prosjekter');
+      save();
+      render();
+      navigator.vibrate?.([30, 60, 30]);
+      doneDialog(p);
+      return false;
+    },
+    unfinish: (b) => { const p = byId(b.dataset.p); p.done = false; S.active = p.id; close(); },
+    more: () => { moreDialog(); return false; },
+    guide: (b) => { cur().guide.tab = b.dataset.v; go('felle'); },
+    remind: () => { remindDialog(); return false; },
     trash: () => { trashDialog(); return false; },
     untrash: (b) => {
       const t = S.trash.find((x) => x.id === b.dataset.id);
@@ -1044,7 +1210,7 @@
     delpattern: (b) => { const has = (p) => p.patterns.some((x) => x.id === b.dataset.id); close(); change('Oppskriften ligger i papirkurven', () => { const p = S.projects.find(has); if (!p) return; throwAway({ kind: 'oppskrift', pattern: p.patterns.find((x) => x.id === b.dataset.id), from: p.id, fromName: p.name }); p.patterns = p.patterns.filter((x) => x.id !== b.dataset.id); }); return false; },
     file: (b) => { openFile(b.dataset.id, b.dataset.how); return false; },
     newproject: () => { projectDialog(); return false; },
-    open: (b) => { S.active = b.dataset.id; cur().used = Date.now(); go('teller'); },
+    open: (b) => { S.active = b.dataset.id; cur().used = Date.now(); close(); go('teller'); },
     delproject: (b) => {
       const p = byId(b.dataset.id);
       close();
@@ -1161,7 +1327,7 @@
     const key = focus?.closest?.('#app') && (focus.id ? `#${CSS.escape(focus.id)}` : focus.dataset.do && `[data-do="${focus.dataset.do}"]${focus.dataset.id ? `[data-id="${CSS.escape(focus.dataset.id)}"]` : ''}${focus.dataset.p ? `[data-p="${CSS.escape(focus.dataset.p)}"]` : ''}${focus.dataset.by ? `[data-by="${focus.dataset.by}"]` : ''}`);
     $('meta[name=theme-color]').content = getComputedStyle(document.documentElement).getPropertyValue('--bg').trim();
     $('#app').innerHTML = { prosjekter: oversikt, teller: tellerView, felle: felleView, arkiv: arkivView, fasthet: fasthetView }[S.view]();
-    for (const v of ['prosjekter', 'teller', 'felle']) $(`#nav-${v}`).toggleAttribute('aria-current', S.view === v || (v === 'prosjekter' && ['arkiv', 'fasthet'].includes(S.view)));
+    for (const v of ['prosjekter', 'teller', 'felle']) $(`#nav-${v}`).toggleAttribute('aria-current', S.view === v || (v === 'prosjekter' && S.view === 'arkiv') || (v === 'felle' && S.view === 'fasthet'));
     const now = $('.now.steady');
     if (now) nowHeight = { id: cur().id, px: Math.max(now.offsetHeight, nowHeight.id === cur().id ? nowHeight.px : 0) };
     showPhotos();

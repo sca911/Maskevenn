@@ -17,7 +17,7 @@ Krever hemmelighetene `FTP_SERVER`, `FTP_USERNAME` og `FTP_PASSWORD` under Setti
 - `app/app.js`: skjermbilder og lagring (localStorage for tall, IndexedDB for filer og bilder)
 - `app/bilde.php`: henter prosjektbilde fra en lenke til et bilde eller en side. Krever PHP med curl.
 - `app/style.css`: utseende
-- `app/pdfjs/`: PDF.js fra Mozilla (Apache 2.0), lager miniatyrbilder av PDF-er på enheten
+- `app/pdfjs/`: PDF.js fra Mozilla (Apache 2.0), viser og lager miniatyrbilder av PDF-er på enheten. Byttes filene, må `PDFJS` i `app/sw.js` få nytt navn. Testen sier hvilket.
 - `app/manifest.webmanifest`: skal ikke ha `theme_color`. Android maler navigasjonslinjen med den fargen, lik i lyst og mørkt. Uten følger linjen telefonen, og statuslinjen styres av `theme-color` i siden. Endres et ikon, må filen få nytt navn. Chrome 144 og nyere sammenligner bare adressene.
 - `app/sw.js`: bruk uten nett. Versjonen settes av utrullingen.
 
@@ -26,6 +26,7 @@ Krever hemmelighetene `FTP_SERVER`, `FTP_USERNAME` og `FTP_PASSWORD` under Setti
 - Legg til felter i `lager.js`, men slett eller omdøp aldri et felt, en lagringsnøkkel eller en database som har vært i bruk.
 - Endres formen, øk `VERSION` og legg et eksempel fra den nye versjonen i `test/data/`. Eksemplene som ligger der, skal ikke endres.
 - Testene leser alle eksemplene, og oppdaterer dessuten fra gamle utgaver av hele appen. Mangler noe etterpå, stopper utleggingen.
+- `maskevenn-lest` i localStorage husker hvor langt man har lest i hver oppskrift. Det er ikke med i sikkerhetskopien.
 - Appen tar en kopi av prosjektlisten før en ny versjon rører den. Slettede prosjekter, oppskrifter og filer ligger i minst 30 dager.
 
 Prøv lokalt med `php -S localhost:8123 -t app`.
@@ -43,8 +44,8 @@ Prøv lokalt med `php -S localhost:8123 -t app`.
 | `test/nettleser/lagring.spec.js` | oppdatering fra gamle utgaver, bruk uten nett, skadet lager og sikkerhetskopi |
 | `test/nettleser/teller.spec.js` | telling, rapporter, felleplan, og at tallet står i ro |
 | `test/nettleser/tilbake.spec.js` | tilbakeknappen |
-| `test/nettleser/prosjekter.spec.js` | felter, papirkurv, arkiv, og at alt får plass på små skjermer |
-| `test/nettleser/oppskrift.spec.js` | PDF, lenker og prosjektbilde |
+| `test/nettleser/prosjekter.spec.js` | felter, papirkurv, fullføring, og at alt får plass på små skjermer |
+| `test/nettleser/oppskrift.spec.js` | PDF, leseren, lenker og prosjektbilde |
 | `test/nettleser/guide.spec.js` | felle- og økeguiden og strikkefasthet på skjermen |
 
 Retter du en feil, legg inn en test som ville fanget den.

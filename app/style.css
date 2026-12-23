@@ -56,7 +56,8 @@ a.btn{color:var(--ink)}
 
 .cards{display:flex;flex-direction:column}
 .card{position:relative;display:flex;align-items:center;border-top:1px solid var(--line)}
-.card:first-child,.card.big+.card{border-top:0}
+.card:first-child{border-top:0}
+.all .more{margin-right:-14px}
 .face{flex:1;display:flex;align-items:center;gap:14px;min-height:88px;border:0;padding:0;background:none;text-align:left}
 .art{flex:none;display:grid;place-items:center;width:64px;height:64px;border-radius:18px;background:var(--tile);overflow:hidden}
 .art svg{display:block;width:84%}
@@ -68,7 +69,7 @@ a.btn{color:var(--ink)}
 .n b{font-weight:600;font-variant-numeric:tabular-nums}
 .card:not(.big) .n small{display:none}
 .more{width:44px;height:48px;flex:none;display:grid;place-items:center;border:0;border-radius:24px;padding:0;margin-right:-10px;background:none;color:var(--soft)}
-.card.big{margin-bottom:12px;border-radius:28px;background:var(--card);overflow:hidden}
+.card.big{flex-direction:column;align-items:stretch;border-radius:28px;background:var(--card);overflow:hidden}
 .big .face{display:grid;gap:0;padding-bottom:20px}
 .big .art{width:100%;height:232px;border-radius:0}
 .big .art svg{width:270px;max-width:80%}
@@ -80,6 +81,8 @@ a.btn{color:var(--ink)}
 .big .n small{font-size:17px}
 .go{display:grid;place-items:center;min-height:54px;margin:16px 20px 0;border-radius:27px;background:var(--btn);color:var(--on);font-size:18px;font-weight:600}
 .big .more{position:absolute;right:10px;top:244px;margin:0;width:48px}
+.finish{margin:-8px 20px 20px;min-height:54px;border-radius:27px;font-size:18px}
+.wide{display:block;width:100%;min-height:58px;border-radius:29px;font-size:18px}
 .face:focus-visible{outline-offset:-4px;border-radius:24px}
 
 .tap{position:relative;display:block;width:min(300px,78vw);margin:clamp(4px,1.5svh,20px) auto 0;border:0;border-radius:50%;padding:0;background:none;user-select:none;-webkit-user-select:none}
@@ -112,8 +115,8 @@ a.btn{color:var(--ink)}
 .fact{padding-block:14px;border-top:1px solid var(--line)}
 
 .sub{color:var(--soft);font-size:16px;margin-block:2px 16px;overflow-wrap:anywhere}
-.dir{display:flex;flex:none;padding:4px;border-radius:26px;background:var(--mid)}
-.dir button{min-height:44px;padding:0 16px;border:0;border-radius:22px;background:none;font-size:16px;font-weight:500}
+.dir{display:flex;margin-block:14px 12px;padding:4px;border-radius:26px;background:var(--mid)}
+.dir button{flex:1 1 auto;min-height:44px;padding:0 10px;border:0;border-radius:22px;background:none;font-size:16px;font-weight:500}
 .dir button[aria-pressed=true]{background:var(--card);font-weight:600}
 .tabs{display:flex;gap:6px;margin-inline:-20px;padding:3px 20px;overflow-x:auto;scrollbar-width:none}
 .tabs button{flex:none;min-height:48px;padding:0 13px;border:0;border-radius:24px;background:var(--card);font-size:16px;font-weight:500}
@@ -135,7 +138,13 @@ label.f textarea{min-height:96px;resize:vertical;font-weight:400}
 .seg input:checked+span{background:var(--btn);color:var(--on);font-weight:600}
 .seg input:focus-visible+span{outline:3px solid var(--btn);outline-offset:2px}
 details .seg+.seg{margin-top:16px}
-summary{min-height:48px;display:list-item;padding-block:11px;cursor:pointer;font-weight:500}
+details{padding-inline:20px;border-radius:24px;background:var(--card)}
+details[open]{padding-bottom:20px}
+summary{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:56px;cursor:pointer;font-weight:600;list-style:none}
+summary::-webkit-details-marker{display:none}
+summary::after{content:"";flex:none;width:9px;height:9px;margin:-4px 4px 0;border:solid var(--soft);border-width:0 2px 2px 0;transform:rotate(45deg)}
+details[open]>summary::after{margin-top:4px;transform:rotate(225deg)}
+details .seg input:not(:checked)+span,details label.f input{background:var(--bg)}
 .err{padding:18px 20px;border-radius:24px;background:var(--card)}
 .err p+p{margin-top:4px}.err .rowx{margin-top:14px}
 .err strong{font-weight:600}
@@ -200,6 +209,8 @@ dialog .steps{padding:0}
 dialog label.f input,dialog label.f textarea,dialog .seg span{background:var(--bg)}
 dialog .f+.f,dialog .f+.grid,dialog details .f+.f{margin-top:14px}
 dialog details .f{margin-top:4px}
+dialog details{background:var(--bg)}
+dialog details label.f input{background:var(--card)}
 dialog #b-msg:empty,dialog #b-safe:empty,dialog #b-auto:empty{display:none}
 dialog .seg input:checked+span{background:var(--btn)}
 dialog .sw{gap:6px}
@@ -210,3 +221,20 @@ dialog .sw [data-yarn=gran] span{background:var(--g2)!important}
 #toast.on{display:flex}
 #toast button{min-height:44px;border:0;border-radius:22px;padding:0 18px;background:var(--bg);color:var(--ink);font-weight:600}
 @media(max-height:700px){.tap{width:min(230px,60vw)}.tap b{font-size:min(94px,25vw)}.press .round{width:60px;height:60px}.press .btn{min-height:60px}}
+.done{text-align:center}
+.done .art{width:min(100%,220px);height:150px;margin:0 auto 14px;border-radius:24px}
+.done .threads{margin-top:4px;font-size:22px;line-height:1.3;font-weight:600}
+dialog h3{font-size:18px;font-weight:600}
+dialog h3+div{margin-top:4px}
+.confetti{position:fixed;inset:0;width:100%;height:100%;margin:0;pointer-events:none}
+dialog.full{width:100%;height:100%;max-width:none;max-height:none;margin:0;border-radius:0;padding:0;overflow:hidden}
+.full form{display:flex;flex-direction:column;height:100%}
+.full h2{padding:calc(14px + env(safe-area-inset-top,0px)) 20px 12px;font-size:18px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.full form>*+*{margin-top:0}
+.full .pmsg{padding:0 20px 12px}
+.read{flex:1;overflow:auto;overscroll-behavior:contain;background:var(--bg)}
+.sheets{min-width:100%}
+.leaf{width:100%;margin-bottom:8px;background:#fff}
+.leaf canvas{display:block;width:100%;height:100%}
+.full .end{flex-wrap:nowrap;align-items:center;padding:10px 16px calc(10px + env(safe-area-inset-bottom,0px));border-top:1px solid var(--line)}
+.full .grow{flex:1}

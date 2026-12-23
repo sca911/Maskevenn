@@ -41,8 +41,8 @@ test('øking kan følges på telleren', async ({ p }) => {
 });
 
 test('strikkefasthet: riktig retning på pinnen, og tallene huskes', async ({ p }) => {
-  await nav(p, 'prosjekter');
-  await p.click('[data-v=fasthet]');
+  await p.click('#d-fasthet');
+  await expect(p.locator('h1')).toHaveText('Strikkefasthet');
   await p.fill('#t-onskM', '22');
   await p.fill('#t-minM', '24');
   await expect(res(p)).toContainText('større pinne');
@@ -50,4 +50,26 @@ test('strikkefasthet: riktig retning på pinnen, og tallene huskes', async ({ p 
   await expect(res(p)).toContainText('mindre pinne');
   await p.reload();
   await expect(p.locator('#t-minM')).toHaveValue('20');
+  await p.click('#d-oke');
+  await expect(p.locator('h1')).toHaveText('Øke masker');
+});
+
+test('én omgang kan huskes til senere, uten å røre planen man følger', async ({ p }) => {
+  await p.click('#t-lue');
+  await p.click('[data-do=follow]');
+  await nav(p, 'felle');
+  await p.click('#t-jevn');
+  await p.fill('#g-jevn-sts', '96');
+  await p.fill('#g-jevn-dec', '12');
+  await expect(p.locator('[data-do=follow]')).toHaveCount(0);
+  await p.click('[data-do=remind]');
+  await p.fill('#r-at', '3');
+  await p.click('#dlg .main');
+  await expect(p.locator('#dlg')).toBeHidden();
+  await expect(p.locator('.now')).toContainText('Luetopp');
+  await expect(p.locator('.now')).not.toContainText('12 ganger');
+  await tap(p, 2);
+  await expect(p.locator('.now')).toContainText('Gjør dette 12 ganger');
+  await tap(p, 1);
+  await expect(p.locator('.now')).not.toContainText('12 ganger');
 });

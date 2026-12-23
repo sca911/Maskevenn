@@ -18,6 +18,16 @@ test('alt siden trenger, ligger i lageret for bruk uten nett', () => {
   for (const f of cached.filter((x) => x !== './')) assert.ok(fs.existsSync(path.join(APP, f)), `${f} finnes ikke`);
 });
 
+test('PDF-leseren har nytt navn i lageret når filene er byttet', () => {
+  const sw = read('sw.js');
+  const files = [...sw.match(/const PDFJS_FILES = \[([\s\S]*?)\]/)[1].matchAll(/'([^']+)'/g)].map((m) => m[1]);
+  const all = fs.readdirSync(path.join(APP, 'pdfjs')).filter((f) => !f.startsWith('LICENSE')).map((f) => `pdfjs/${f}`);
+  assert.deepEqual([...files].sort(), all.sort());
+  const sum = crypto.createHash('sha256');
+  for (const f of files) sum.update(fs.readFileSync(path.join(APP, f)));
+  assert.equal(sw.match(/const PDFJS = '([^']+)'/)[1], `pdfjs-${sum.digest('hex').slice(0, 8)}`);
+});
+
 test('utrullingen finner stedet der versjonen settes inn', () => {
   for (const f of ['sw.js', 'app.js']) assert.ok(read(f).includes('maskevenn-dev'), f);
 });

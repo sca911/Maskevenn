@@ -12,7 +12,7 @@ const sample = (v) => JSON.parse(fs.readFileSync(path.join(ROOT, 'test', 'data',
 const { VERSION } = require(path.join(APP, 'lager.js'));
 
 // De første og største versjonene som har ligget ute, og de fem siste som ble lagt inn i repoet.
-const MILESTONES = ['cc51106', 'cc7824b', 'ef7fc23', '3e817b4'];
+const MILESTONES = ['cc51106', 'cc7824b', 'ef7fc23', '3e817b4', '0252ab5'];
 const latest = git('log', '-5', '--format=%h', '--abbrev=7', '--', 'app').toString().trim().split('\n');
 const releases = [...new Set([...MILESTONES, ...latest])];
 
@@ -35,7 +35,7 @@ function contains(got, want, at) {
     for (const k of Object.keys(want)) contains(got[k], want[k], `${at}.${k}`);
   } else expect(got, at).toStrictEqual(want);
 }
-const active = (p, version) => expect.poll(() => p.evaluate(async () => (await caches.keys()).join()).catch(() => 'siden lastes på nytt'), { message: `versjon ${version} er tatt i bruk`, timeout: 15000 }).toBe(`maskevenn-${version}`);
+const active = (p, version) => expect.poll(() => p.evaluate(async () => (await caches.keys()).filter((k) => k.startsWith('maskevenn-')).join()).catch(() => 'siden lastes på nytt'), { message: `versjon ${version} er tatt i bruk`, timeout: 15000 }).toBe(`maskevenn-${version}`);
 async function kept(p, before) {
   const { v, guide, ...want } = before.state;
   const got = await state(p);
@@ -163,12 +163,14 @@ test('sikkerhetskopi kan hentes inn på en ny telefon, med PDF og bilde', async 
   await p.click('[data-do=photo]');
   await p.setInputFiles('#f-file', FOTO);
   await save(p);
+  await p.click('[data-do=more]');
   await p.click('[data-do=backup]');
   const [d] = await Promise.all([p.waitForEvent('download'), p.click('#dlg [data-do=savefile]')]);
   const other = await browser.newContext({ viewport: { width: 412, height: 800 } });
   try {
     const q = await other.newPage();
     await q.goto(site.url);
+    await q.click('[data-do=more]');
     await q.click('[data-do=backup]');
     await q.setInputFiles('#b-file', await d.path());
     await q.waitForTimeout(200);
@@ -186,6 +188,7 @@ test('ugyldig sikkerhetskopi endrer ingenting', async ({ p, site }) => {
   await seed(p, site, sample(VERSION));
   await p.goto(site.url);
   const before = (await state(p)).projects;
+  await p.click('[data-do=more]');
   await p.click('[data-do=backup]');
   await p.fill('#b-text', 'tull');
   await p.click('[data-do=restore]');

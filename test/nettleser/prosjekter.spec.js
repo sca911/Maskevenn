@@ -1,7 +1,7 @@
 'use strict';
 const { test, expect, dlg, nav, save, state, newProject, seed } = require('./hjelp');
 
-const card = (p, name) => p.locator('.card', { hasText: name });
+const card = (p, name) => p.locator('.all .card', { hasText: name });
 
 test('nytt prosjekt husker alle feltene', async ({ p, site }) => {
   await p.goto(site.url);
@@ -53,6 +53,7 @@ test('slettet prosjekt kan angres og hentes fra papirkurven', async ({ p, site }
   await remove();
   await p.reload();
   await expect(card(p, 'Votter')).toHaveCount(0);
+  await p.click('[data-do=more]');
   await p.click('[data-do=trash]');
   await p.click('[data-do=untrash]');
   await expect(card(p, 'Votter')).toHaveCount(1);
@@ -70,10 +71,57 @@ test('ferdige prosjekter ligger i arkivet', async ({ p, site }) => {
   await newProject(p, 'Skjerf');
   await nav(p, 'prosjekter');
   await card(p, 'Skjerf').locator('[data-do=menu]').click();
-  await p.click('[data-do=archive]');
-  await expect(card(p, 'Skjerf')).toHaveCount(0);
+  await p.click('[data-do=finish]');
+  await p.click('#dlg [data-do=close]');
+  await expect(p.locator('.card', { hasText: 'Skjerf' })).toHaveCount(0);
   await p.click('[data-v=arkiv]');
   await expect(card(p, 'Skjerf')).toHaveCount(1);
+  await card(p, 'Skjerf').locator('[data-do=menu]').click();
+  await p.click('[data-do=archive]');
+  await nav(p, 'prosjekter');
+  await expect(card(p, 'Skjerf')).toHaveCount(1);
+});
+
+test('fullføre: konfetti, påminnelse om trådene og neste prosjekt', async ({ p, site }) => {
+  await p.goto(site.url);
+  await newProject(p, 'Lue');
+  await newProject(p, 'Votter');
+  await p.click('.tap');
+  await nav(p, 'prosjekter');
+  await p.click('.big [data-do=finish]');
+  await expect(dlg(p)).toContainText('Votter er ferdig strikket');
+  await expect(dlg(p)).toContainText('Husk å feste trådene');
+  await expect(p.locator('.confetti')).toHaveCount(1);
+  await expect(p.locator('.confetti'), 'konfettien går over av seg selv').toHaveCount(0);
+  const made = (await state(p)).projects.find((x) => x.name === 'Votter');
+  expect(made).toMatchObject({ done: true, count: 1 });
+  await p.click('#dlg [data-do=unfinish]');
+  await expect(card(p, 'Votter')).toHaveCount(1);
+  expect((await state(p)).projects.find((x) => x.name === 'Votter')).toMatchObject({ done: false, count: 1 });
+  await nav(p, 'teller');
+  await expect(p.locator('h1')).toHaveText('Votter');
+  await p.click('[data-do=finish]');
+  await p.click('#dlg [data-do=open] >> text=Lue');
+  await expect(p.locator('h1')).toHaveText('Lue');
+  await expect(dlg(p)).toBeHidden();
+});
+
+test('ingen konfetti når bevegelse er slått av', async ({ p, site }) => {
+  await p.emulateMedia({ reducedMotion: 'reduce' });
+  await p.goto(site.url);
+  await nav(p, 'teller');
+  await p.click('[data-do=finish]');
+  await expect(dlg(p)).toContainText('Husk å feste trådene');
+  await expect(p.locator('.confetti')).toHaveCount(0);
+});
+
+test('prosjektet man strikker på, står også i listen', async ({ p, site }) => {
+  await p.goto(site.url);
+  await newProject(p, 'Votter');
+  await nav(p, 'prosjekter');
+  await expect(p.locator('.big')).toContainText('Votter');
+  await expect(p.locator('.all .card')).toHaveCount(2);
+  await expect(card(p, 'Votter')).toHaveCount(1);
 });
 
 test('alle skjermer får plass i lyst og mørkt', async ({ p, site }) => {
@@ -87,7 +135,7 @@ test('alle skjermer får plass i lyst og mørkt', async ({ p, site }) => {
     await fits(p, `teller ${width}`);
     await nav(p, 'felle');
     for (const dir of ['#d-oke', '#d-felle']) {
-      if (await p.locator(dir).count()) await p.click(dir);
+      await p.click(dir);
       for (const id of await p.locator('.tabs button').evaluateAll((l) => l.map((b) => b.id))) {
         await p.click(`#${id}`);
         await fits(p, `guide ${id} ${width}`);
@@ -95,13 +143,14 @@ test('alle skjermer får plass i lyst og mørkt', async ({ p, site }) => {
     }
     await nav(p, 'prosjekter');
     await fits(p, `prosjekter ${width}`);
-    for (const open of ['newproject', 'backup', 'menu']) {
+    for (const open of ['newproject', 'more', 'menu']) {
       await p.locator(`[data-do=${open}]`).first().click();
       expect(await dlg(p).evaluate((d) => d.scrollWidth - d.clientWidth), `${open} ${width}`).toBeLessThanOrEqual(0);
       await p.click('#dlg [data-do=close]');
       await expect(dlg(p)).toBeHidden();
     }
-    await p.click('[data-v=fasthet]');
+    await nav(p, 'felle');
+    await p.click('#d-fasthet');
     await fits(p, `strikkefasthet ${width}`);
     await nav(p, 'prosjekter');
   }

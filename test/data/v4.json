@@ -1,0 +1,233 @@
+{
+ "v": 4,
+ "projects": [
+  {
+   "id": "p1",
+   "name": "Lue til Åse",
+   "yarn": "fjord",
+   "flat": false,
+   "count": 34,
+   "goal": 60,
+   "note": "Pinne 4\nTynn ull",
+   "items": [
+    {
+     "id": "i1",
+     "type": "rapport",
+     "name": "Mønster",
+     "every": 8,
+     "from": 1,
+     "times": 0,
+     "count": 0,
+     "text": ""
+    },
+    {
+     "id": "i2",
+     "type": "minne",
+     "name": "Flett",
+     "every": 6,
+     "from": 7,
+     "times": 4,
+     "count": 0,
+     "text": "[strikk 6, 2 r sm] × 12"
+    },
+    {
+     "id": "i3",
+     "type": "teller",
+     "name": "Ermer",
+     "every": 1,
+     "from": 1,
+     "times": 0,
+     "count": 2,
+     "text": ""
+    }
+   ],
+   "plan": {
+    "title": "Luetopp",
+    "at": 30,
+    "start": 1,
+    "rounds": [
+     {
+      "dec": 5,
+      "sts": 88,
+      "text": "Jevn ut: strikk 16, 2 r sm, strikk 17, 2 r sm, strikk 16, 2 r sm, [strikk 17, 2 r sm] × 2"
+     },
+     {
+      "dec": 0,
+      "sts": 88,
+      "text": "Strikk uten felling"
+     },
+     {
+      "dec": 8,
+      "sts": 80,
+      "text": "[strikk 9, 2 r sm] × 8"
+     },
+     {
+      "dec": 0,
+      "sts": 80,
+      "text": "Strikk uten felling"
+     },
+     {
+      "dec": 8,
+      "sts": 72,
+      "text": "[strikk 8, 2 r sm] × 8"
+     },
+     {
+      "dec": 0,
+      "sts": 72,
+      "text": "Strikk uten felling"
+     },
+     {
+      "dec": 8,
+      "sts": 64,
+      "text": "[strikk 7, 2 r sm] × 8"
+     },
+     {
+      "dec": 0,
+      "sts": 64,
+      "text": "Strikk uten felling"
+     },
+     {
+      "dec": 8,
+      "sts": 56,
+      "text": "[strikk 6, 2 r sm] × 8"
+     },
+     {
+      "dec": 0,
+      "sts": 56,
+      "text": "Strikk uten felling"
+     },
+     {
+      "dec": 8,
+      "sts": 48,
+      "text": "[strikk 5, 2 r sm] × 8"
+     },
+     {
+      "dec": 0,
+      "sts": 48,
+      "text": "Strikk uten felling"
+     },
+     {
+      "dec": 8,
+      "sts": 40,
+      "text": "[strikk 4, 2 r sm] × 8"
+     },
+     {
+      "dec": 8,
+      "sts": 32,
+      "text": "[strikk 3, 2 r sm] × 8"
+     },
+     {
+      "dec": 8,
+      "sts": 24,
+      "text": "[strikk 2, 2 r sm] × 8"
+     },
+     {
+      "dec": 8,
+      "sts": 16,
+      "text": "[strikk 1, 2 r sm] × 8"
+     },
+     {
+      "dec": 8,
+      "sts": 8,
+      "text": "[2 r sm] × 8"
+     },
+     {
+      "dec": 0,
+      "inc": 8,
+      "sts": 16,
+      "text": "øk"
+     }
+    ]
+   },
+   "type": "lue",
+   "done": true,
+   "used": 1798016000000,
+   "photo": "foto-abc",
+   "guide": {
+    "tab": "okeform",
+    "jevn": {
+     "sts": "140",
+     "dec": "21",
+     "mode": "antall",
+     "flat": true
+    },
+    "lue": {
+     "sts": "93",
+     "n": "8",
+     "rhythm": "hver"
+    },
+    "form": {
+     "kind": "raglan",
+     "start": "200",
+     "end": "96",
+     "len": "62",
+     "flat": false,
+     "cm": "20,5",
+     "gauge": "30"
+    },
+    "okejevn": {
+     "sts": "88",
+     "inc": "10",
+     "mode": "til",
+     "flat": true
+    },
+    "okeform": {
+     "kind": "raglan",
+     "start": "88",
+     "end": "168",
+     "len": "30",
+     "flat": false,
+     "cm": "",
+     "gauge": "32"
+    }
+   },
+   "patterns": [
+    {
+     "id": "f1",
+     "kind": "fil",
+     "name": "Selbu",
+     "url": ""
+    }
+   ],
+   "extra": {
+    "patterns": [],
+    "items": []
+   },
+   "garn": "Finull 420",
+   "pinner": "3,5 mm",
+   "fastM": "24",
+   "fastO": "32",
+   "her": "Side 3"
+  }
+ ],
+ "awake": false,
+ "active": "p1",
+ "view": "prosjekter",
+ "trash": [
+  {
+   "id": "t1",
+   "at": 1798016000000,
+   "kind": "oppskrift",
+   "pattern": {
+    "id": "f2",
+    "kind": "fil",
+    "name": "Gammel",
+    "url": ""
+   },
+   "from": "p1",
+   "fromName": "Lue"
+  }
+ ],
+ "fasthet": {
+  "onskM": "22",
+  "onskO": "30",
+  "minM": "24",
+  "over": "10",
+  "minO": "33",
+  "mm": "4",
+  "antall": "180"
+ },
+ "since": 1798000000000,
+ "backupAt": 1798010000000,
+ "snooze": 0
+}
