@@ -211,7 +211,7 @@ dialog .f+.f,dialog .f+.grid,dialog details .f+.f{margin-top:14px}
 dialog details .f{margin-top:4px}
 dialog details{background:var(--bg)}
 dialog details label.f input{background:var(--card)}
-dialog #b-msg:empty,dialog #b-safe:empty,dialog #b-auto:empty{display:none}
+dialog #b-msg:empty,dialog #b-safe:empty,dialog #b-auto:empty,dialog #b-disk:empty{display:none}
 dialog .seg input:checked+span{background:var(--btn)}
 dialog .sw{gap:6px}
 dialog .sw span{width:44px;min-height:44px;padding:0;background:var(--g1)!important}
@@ -240,3 +240,5 @@ dialog.full{width:100%;height:100%;max-width:none;max-height:none;margin:0;borde
 .leaf .whole{inset:0;width:100%;height:100%}
 .full .end{flex-wrap:nowrap;align-items:center;padding:10px 16px calc(10px + env(safe-area-inset-bottom,0px));border-top:1px solid var(--line)}
 .full .grow{flex:1;text-align:center;font-size:16px;color:var(--soft);white-space:nowrap}
+
+#b-disk{padding:18px 20px;border-radius:24px;background:var(--bg)}#b-disk>*+*{margin-top:12px}#b-disk .btn:not(.main,.text){background:var(--card)}#b-disk a.btn{display:inline-flex;align-items:center}#b-disk:not(:empty)~.rowx .btn.main{background:var(--mid);color:var(--ink)}

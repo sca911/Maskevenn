@@ -4,7 +4,7 @@
   "description": "Bare for testene. Appen i app/ har ingen avhengigheter og ikke noe byggesteg.",
   "scripts": {
     "test": "npm run test:regning && npm run test:nettleser",
-    "test:regning": "node --test test/*.test.js && php test/bilde.test.php",
+    "test:regning": "node --test test/*.test.js && php test/bilde.test.php && php test/konto.test.php",
     "test:nettleser": "playwright test"
   },
   "devDependencies": {

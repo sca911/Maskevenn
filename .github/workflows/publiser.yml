@@ -1,5 +1,6 @@
 # Tester appen ved hver endring. På main legges den ut på maskevenn.scadev.no, men bare hvis alle testene er grønne.
 # Hemmeligheter (Settings > Secrets and variables > Actions): FTP_SERVER, FTP_USERNAME, FTP_PASSWORD.
+# For kopi i Google Disk: DB_HOST, DB_NAME, DB_USERNAME, DB_PASSWORD, GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET.
 name: Test og publiser
 
 on:
@@ -29,6 +30,7 @@ jobs:
         run: |
           node --test test/*.test.js
           php test/bilde.test.php
+          php test/konto.test.php
 
       - name: Hele appen i Chrome
         run: |
@@ -61,6 +63,41 @@ jobs:
           sed -i "s/maskevenn-dev/maskevenn-${GITHUB_SHA::12}/" app/sw.js app/app.js
           for f in app/sw.js app/app.js; do grep -q "maskevenn-${GITHUB_SHA::12}" "$f"; done
           echo "${GITHUB_SHA::12}" > app/versjon.txt
+
+      - name: Lag oppsettet for innlogging hos Google
+        env:
+          DB_HOST: ${{ secrets.DB_HOST }}
+          DB_NAME: ${{ secrets.DB_NAME }}
+          DB_USERNAME: ${{ secrets.DB_USERNAME }}
+          DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
+          GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
+          GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
+        run: |
+          mkdir privat
+          echo 'Require all denied' > privat/.htaccess
+          php -r '
+            $e = fn ($n) => trim((string) getenv($n));
+            foreach (["DB_HOST", "DB_NAME", "DB_USERNAME", "DB_PASSWORD", "GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET"] as $n) {
+                if ($e($n) === "") echo "::warning::Hemmeligheten $n mangler. Kopi til Google Disk er slått av til den er lagt inn.\n";
+            }
+            [$vert, $port] = explode(":", $e("DB_HOST")) + ["", "3306"];
+            file_put_contents("privat/oppsett.php", "<?php\nreturn " . var_export([
+                "adresse" => "https://maskevenn.scadev.no/",
+                "dsn" => $vert === "" || $e("DB_NAME") === "" ? "" : "mysql:host=$vert;port=$port;dbname=" . $e("DB_NAME") . ";charset=utf8mb4",
+                "db_bruker" => $e("DB_USERNAME"), "db_passord" => $e("DB_PASSWORD"),
+                "google_id" => $e("GOOGLE_CLIENT_ID"), "google_hemmelig" => $e("GOOGLE_CLIENT_SECRET"),
+            ], true) . ";\n");'
+          php -l privat/oppsett.php
+
+      - name: Last opp oppsettet utenfor nettsiden (FTPS)
+        uses: SamKirkland/FTP-Deploy-Action@v4.3.5
+        with:
+          server: ${{ secrets.FTP_SERVER }}
+          username: ${{ secrets.FTP_USERNAME }}
+          password: ${{ secrets.FTP_PASSWORD }}
+          protocol: ftps
+          local-dir: ./privat/
+          server-dir: /maskevenn-privat/
 
       - name: Last opp det som er endret (FTPS)
         uses: SamKirkland/FTP-Deploy-Action@v4.3.5
@@ -95,3 +132,26 @@ jobs:
             '200 image/png') echo OK ;;
             *) head -c 300 bilde.ut; echo; echo "::warning::Serveren kan ikke hente prosjektbilder fra lenker. Resten av appen virker. Trolig mangler PHP med curl." ;;
           esac
+
+      - name: Kontroller innloggingen for kopi i Google Disk
+        env:
+          ID: ${{ secrets.GOOGLE_CLIENT_ID }}
+          HEMMELIG: ${{ secrets.GOOGLE_CLIENT_SECRET }}
+        run: |
+          for u in https://maskevenn.scadev.no/maskevenn-privat/oppsett.php https://scadev.no/maskevenn-privat/oppsett.php https://maskevenn-privat.scadev.no/oppsett.php; do
+            kode=$(curl -sk -m 20 -o /dev/null -w '%{http_code}' "$u" || true)
+            echo "$u svarer $kode"
+            if [ "$kode" = 200 ]; then echo "::error::Mappen med hemmeligheter kan nås fra nettet: $u"; exit 1; fi
+          done
+          svar=$(curl -sS -m 30 -X POST -H 'X-Maskevenn: 1' --data status https://maskevenn.scadev.no/konto.php || true)
+          echo "konto.php svarer: ${svar:0:300}"
+          case "$svar" in
+            '{"klar":true}') ;;
+            *) echo "::warning::Kopi til Google Disk er ikke klar ennå. Resten av appen virker." ;;
+          esac
+          if [ -n "$ID" ] && [ -n "$HEMMELIG" ]; then
+            # En ugyldig kode gir invalid_grant når ID og hemmelighet er riktige, ellers invalid_client.
+            feil=$(curl -sS -m 30 --data-urlencode "client_id=$ID" --data-urlencode "client_secret=$HEMMELIG" -d code=x -d grant_type=authorization_code --data-urlencode redirect_uri=https://maskevenn.scadev.no/konto.php https://oauth2.googleapis.com/token | php -r 'echo json_decode(stream_get_contents(STDIN), true)["error"] ?? "ukjent";' || true)
+            echo "Google svarer: $feil"
+            [ "$feil" = invalid_grant ] || echo "::warning::Google godtar ikke GOOGLE_CLIENT_ID og GOOGLE_CLIENT_SECRET ($feil)."
+          fi

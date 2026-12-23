@@ -11,13 +11,14 @@ const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/ja
 
 /* En liten nettside som viser appen. site.root og site.version kan byttes midt i en test, som ved en utlegging. */
 async function startSite() {
-  const site = { root: APP, version: 'test1', photo: { status: 200, type: 'image/png', body: fs.readFileSync(FOTO) } };
+  const site = { root: APP, version: 'test1', photo: { status: 200, type: 'image/png', body: fs.readFileSync(FOTO) }, konto: { klar: false, inn: false } };
   const server = http.createServer((req, res) => {
     const url = decodeURIComponent(req.url.split('?')[0]);
     const send = (status, type, body) => { res.writeHead(status, { 'content-type': type, 'cache-control': 'no-store' }); res.end(body); };
     // Tom side på samme adresse: utenfor appen, men med tilgang til samme lager.
     if (url === '/utenfor') return send(200, 'text/html', '<title>Utenfor</title>');
     if (url === '/bilde.php') { req.resume(); return send(site.photo.status, site.photo.type, site.photo.body); }
+    if (url === '/konto.php') return konto(site, req, res, send);
     const file = path.join(site.root, url.endsWith('/') ? `${url}index.html` : url);
     if (!file.startsWith(site.root) || !fs.existsSync(file)) return send(404, 'text/plain', '');
     let body = fs.readFileSync(file);
@@ -28,6 +29,56 @@ async function startSite() {
   site.url = `http://localhost:${server.address().port}/`;
   site.close = () => { server.closeAllConnections(); server.close(); };
   return site;
+}
+
+/* Det konto.php svarer telefonen. Selve innloggingen prøves i test/konto.test.php. */
+function konto(site, req, res, send) {
+  if (req.method === 'GET') {
+    site.konto.inn = true;
+    res.writeHead(303, { location: './?disk=ok' });
+    return res.end();
+  }
+  let what = '';
+  req.on('data', (d) => { what += d; });
+  req.on('end', () => {
+    const json = (status, x) => send(status, 'application/json', JSON.stringify(x));
+    if (what === 'status') return json(200, { klar: site.konto.klar });
+    if (what === 'koble-fra') { site.konto.inn = false; return json(200, { ok: true }); }
+    return site.konto.inn ? json(200, { nokkel: 'laant', sekunder: 3599 }) : json(401, { feil: 'logg-inn' });
+  });
+}
+
+/* En liten utgave av Google Disk som husker filene. Kan deles av flere telefoner. */
+async function drive(context, disk = { files: new Map(), next: 1, fail: null, puts: 0 }) {
+  const wait = new Map();
+  await context.route('https://www.googleapis.com/**', async (route) => {
+    const req = route.request(), url = new URL(req.url()), id = url.pathname.split('/files/')[1];
+    const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*, authorization', 'access-control-allow-methods': '*', 'access-control-expose-headers': 'location' };
+    const json = (x, status = 200, more = {}) => route.fulfill({ status, headers: { ...cors, ...more }, contentType: 'application/json', body: JSON.stringify(x) });
+    if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors });
+    if (req.headers().authorization !== 'Bearer laant') return json({ error: { code: 401 } }, 401);
+    const why = disk.fail?.(req, url);
+    if (why) return why === 'nett' ? route.abort() : json({ error: { errors: [{ reason: why }] } }, 403);
+    if (url.pathname.endsWith('/about')) return json({ user: { emailAddress: 'anna@example.com' } });
+    if (url.searchParams.get('okt')) {
+      const { meta, id: old } = wait.get(url.searchParams.get('okt'));
+      const body = req.postDataBuffer(), key = old || `d${disk.next++}`;
+      const was = disk.files.get(key)?.file || {};
+      const file = { ...was, id: key, ...meta, appProperties: { ...was.appProperties, ...meta.appProperties }, size: String(body.length), modifiedTime: new Date().toISOString() };
+      disk.files.set(key, { file, body });
+      disk.puts++;
+      return json(file);
+    }
+    if (url.pathname.startsWith('/upload/')) {
+      const okt = String(Math.random());
+      wait.set(okt, { meta: req.postDataJSON(), id });
+      return json({}, 200, { location: `https://www.googleapis.com/upload/drive/v3/files?okt=${okt}` });
+    }
+    if (req.method() === 'DELETE') { disk.files.delete(id); return route.fulfill({ status: 204, headers: cors }); }
+    if (id) return route.fulfill({ status: 200, headers: cors, contentType: disk.files.get(id).file.mimeType, body: disk.files.get(id).body });
+    return json({ files: [...disk.files.values()].map((f) => f.file) });
+  });
+  return disk;
 }
 
 /* Testen feiler hvis siden gir en feil i JavaScript, uansett hva testen ellers sjekker. */
@@ -113,4 +164,4 @@ function pdf(pages = 14) {
   return { name: 'Selbu vott.pdf', mimeType: 'application/pdf', buffer: Buffer.from(out, 'latin1') };
 }
 
-module.exports = { test, expect, APP, FOTO, count, dlg, nav, save, tap, state, fits, newProject, addPattern, skip, seed, stored, pdf };
+module.exports = { drive, test, expect, APP, FOTO, count, dlg, nav, save, tap, state, fits, newProject, addPattern, skip, seed, stored, pdf };

@@ -47,6 +47,7 @@
       if (saveOk) toast('Får ikke lagret på denne enheten. Tallene forsvinner når du lukker siden.');
       saveOk = false;
     }
+    diskSoon();
   }
   let S = load();
   const cur = () => S.projects.find((p) => p.id === S.active);
@@ -707,12 +708,21 @@
   }
   const DAY = 864e5;
   const daysSince = (t) => Math.floor((Date.now() - t) / DAY);
+  const worth = (s) => s.projects.some((p) => p.count || p.patterns.length || p.photo || notes(p));
   // Minner om sikkerhetskopi hver 14. dag, men bare når det er noe å miste.
   function backupNotice() {
-    const last = S.backupAt || S.since;
-    const worth = S.projects.some((p) => p.count || p.patterns.length || p.photo || notes(p));
-    if (!worth || daysSince(last) < 14 || Date.now() < S.snooze) return '';
-    return `<section class="err"><p><strong>Ta en sikkerhetskopi</strong></p><p>${S.backupAt ? `Det er ${daysSince(last)} dager siden sist.` : 'Du har ikke tatt noen ennå.'} Alt ligger bare på denne enheten.</p>
+    const disk = diskState();
+    if (disk?.feil === 'logg-inn') {
+      return `<section class="err"><p><strong>Sikkerhetskopien har stoppet</strong></p><p>Google ber deg logge inn på nytt. Alt på denne enheten er som før.</p>
+        <div class="rowx"><button class="btn main" data-do="diskstart">Logg inn på nytt</button></div></section>`;
+    }
+    if (disk?.feil === 'fullt') {
+      return `<section class="err"><p><strong>Google Disk er full</strong></p><p>Nye PDF-er og bilder blir ikke kopiert før du har ryddet plass. Alt på denne enheten er som før.</p>
+        <div class="rowx"><button class="btn" data-do="diskrun">Prøv igjen</button></div></section>`;
+    }
+    const taken = Math.max(S.backupAt, disk?.sist || 0), last = taken || S.since;
+    if (!worth(S) || daysSince(last) < 14 || Date.now() < S.snooze) return '';
+    return `<section class="err"><p><strong>Ta en sikkerhetskopi</strong></p><p>${taken ? `Det er ${daysSince(last)} dager siden sist.` : 'Du har ikke tatt noen ennå. Alt ligger bare på denne enheten.'}</p>
       <div class="rowx"><button class="btn main" data-do="savefile">Lagre kopi</button><button class="btn" data-do="snooze">Minn meg på det om en uke</button></div></section>`;
   }
   const byUsed = (done) => S.projects.filter((p) => p.done === done).sort((a, b) => b.used - a.used);
@@ -1242,6 +1252,16 @@
   }
 
   const backupText = () => JSON.stringify(S);
+  // Alle filer og bilder som hører til, også det som ligger i papirkurven.
+  const fileIds = (s) => [...new Set([...s.projects, ...s.trash.map((t) => t.project || { patterns: t.pattern ? [t.pattern] : [] })]
+    .flatMap((p) => [p.photo, ...p.patterns.filter((x) => x.kind === 'fil').map((x) => x.id)]).filter(Boolean))];
+  const inSafe = (id) => id.startsWith('foto-');
+  const getAny = (id) => (inSafe(id) ? getSafe(id) : getFile(id));
+  async function putAny(f) {
+    await (inSafe(f.id) ? putSafe : putFile)(f);
+    photos.delete(f.id);
+    thumbs.delete(f.id);
+  }
   async function backupFile() {
     const out = [];
     const add = async (f) => {
@@ -1249,30 +1269,25 @@
       const url = await new Promise((ok, no) => { const rd = new FileReader(); rd.onload = () => ok(rd.result); rd.onerror = no; rd.readAsDataURL(new Blob([f.data])); });
       out.push({ id: f.id, name: f.name || '', type: f.type, base64: url.slice(url.indexOf(',') + 1) });
     };
-    for (const p of [...S.projects, ...S.trash.map((t) => t.project || { patterns: t.pattern ? [t.pattern] : [] })]) {
-      if (p.photo) await add(await getSafe(p.photo));
-      for (const x of p.patterns) if (x.kind === 'fil') await add(await getFile(x.id));
-    }
+    for (const id of fileIds(S)) await add(await getAny(id));
     return new Blob([JSON.stringify({ ...S, files: out })], { type: 'application/json' });
   }
   async function putBackupFiles(list) {
     for (const f of Array.isArray(list) ? list : []) {
       if (typeof f?.base64 !== 'string' || !f.id || !/^(application\/pdf|image\/[\w.+-]+)$/.test(f.type)) continue;
       const id = str(f.id, 40);
-      const put = id.startsWith('foto-') ? putSafe : putFile;
-      await put({ id, name: str(f.name, 200) || 'oppskrift.pdf', type: f.type, data: Uint8Array.from(atob(f.base64), (c) => c.charCodeAt(0)).buffer });
-      photos.delete(id);
-      thumbs.delete(id);
+      await putAny({ id, name: str(f.name, 200) || 'oppskrift.pdf', type: f.type, data: Uint8Array.from(atob(f.base64), (c) => c.charCodeAt(0)).buffer });
     }
   }
   let picked = '';
   function backupDialog() {
     picked = '';
-    dialog('Sikkerhetskopi', `<p>Alt ligger bare på denne enheten. Lagre en kopi hvis du skal bytte telefon. Filen tar med PDF-er og bilder, teksten gjør det ikke.</p><p id="b-safe"></p>
+    dialog('Sikkerhetskopi', `<div id="b-disk"></div><p>${diskState() ? 'Du kan også lagre en kopi selv.' : 'Alt ligger bare på denne enheten. Lagre en kopi hvis du skal bytte telefon.'} Filen tar med PDF-er og bilder, teksten gjør det ikke.</p><p id="b-safe"></p>
       <div class="rowx"><button type="button" class="btn main" data-do="savefile">Lagre fil</button><button type="button" class="btn" data-do="copy">Kopier som tekst</button></div>
       <label class="f">Hent inn fra fil<input id="b-file" type="file" accept="application/json,.json,.txt"></label>
       <label class="f">Eller lim inn teksten her<textarea id="b-text" name="b-text"></textarea></label><p id="b-msg" role="alert"></p><div id="b-auto"></div>`, null, '',
     '<button type="button" class="btn" data-do="restore">Hent inn</button>');
+    showDisk();
     $('#b-file').addEventListener('change', async (e) => { picked = (await e.target.files[0]?.text()) ?? ''; });
     navigator.storage?.persisted?.().then((on) => {
       if ($('#b-safe')) $('#b-safe').textContent = on ? 'Telefonen har lovet å ikke rydde bort dataene.' : 'Nettleseren kan rydde bort dataene hvis telefonen blir full. Installer appen for bedre beskyttelse.';
@@ -1285,6 +1300,175 @@
       }).join('')}`;
     }).catch(() => {});
   }
+
+  /* ---------- Automatisk kopi i Google Disk ---------- */
+
+  /* Frivillig. Hver enhet skriver sine egne lister, én per dag, så en ny eller tom telefon aldri skriver over
+     kopien fra en annen. PDF-er og bilder ligger som egne filer og lastes opp én gang. Appen sletter aldri filer
+     i Google Disk, bare sine egne lister når det er flere enn DISK_KEEP av dem.
+     Det som huskes her, hører til enheten og er ikke med i kopiene: { enhet, epost, sist, sum, feil }. */
+  const DISK = `${KEY}-disk`, DISK_KEEP = 30, WEEK = 7 * 864e5;
+  function diskState() {
+    try { const d = JSON.parse(localStorage.getItem(DISK)); return d?.enhet ? d : null; } catch { return null; }
+  }
+  function setDisk(d) {
+    try { if (d) localStorage.setItem(DISK, JSON.stringify(d)); else localStorage.removeItem(DISK); } catch { /* fullt lager */ }
+    showDisk();
+    if (S.view === 'prosjekter') render();
+  }
+  const note = (more) => { const d = diskState(); if (d) setDisk({ ...d, ...more }); };
+  const DISK_ERR = {
+    nett: 'Fikk ikke kontakt. Sjekk nettet og prøv igjen.',
+    'logg-inn': 'Google ber deg logge inn på nytt.',
+    fullt: 'Google Disk er full. Rydd plass og prøv igjen.',
+    google: 'Fikk ikke svar fra Google Disk. Prøv igjen om litt.',
+  };
+  const diskErr = (e) => DISK_ERR[e.message] || 'Noe gikk galt. Ingenting på denne enheten er endret.';
+
+  let diskTimer = 0, diskJob = null, diskWait = 0, diskFiles = null; // diskFiles: det som ligger der, hentes én gang
+  // Kopierer litt etter siste endring, men ikke oftere enn hvert annet minutt.
+  function diskSoon(wait = 20000) {
+    const d = diskState();
+    if (!d || diskTimer || d.feil === 'logg-inn') return;
+    diskTimer = setTimeout(() => { diskTimer = 0; diskRun(); }, Math.max(wait, diskWait - Date.now()));
+  }
+  function diskRun(asked = false) {
+    clearTimeout(diskTimer);
+    diskTimer = 0;
+    diskJob ??= diskCopy().then((sent) => {
+      diskWait = Date.now() + 120000;
+      if (sent !== null) note({ feil: '', ...sent });
+      return '';
+    }, (e) => {
+      diskFiles = null;
+      diskWait = Date.now() + (e.message === 'nett' ? 60000 : 600000);
+      if (['logg-inn', 'fullt'].includes(e.message)) note({ feil: e.message });
+      return diskErr(e);
+    }).finally(() => { diskJob = null; });
+    if (asked) diskJob.then((err) => { toast(err || 'Sikkerhetskopien er tatt'); showDisk(); render(); });
+    return diskJob;
+  }
+  // Avtrykk av innholdet. Det som bare gjelder visningen, skal ikke gi ny kopi.
+  async function sumOf(s) {
+    const { view, active, awake, snooze, backupAt, ...rest } = s;
+    const sum = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(rest)));
+    return [...new Uint8Array(sum)].map((x) => x.toString(16).padStart(2, '0')).join('').slice(0, 32);
+  }
+  const lists = (all) => all.filter((f) => f.appProperties?.slag === 'liste').sort((a, b) => Date.parse(b.modifiedTime) - Date.parse(a.modifiedTime));
+  // Gir null når det ikke var noe nytt å kopiere.
+  async function diskCopy() {
+    const d = diskState();
+    if (!d) return null;
+    const text = JSON.stringify(S), s = JSON.parse(text);
+    if (!worth(s) && s.projects.length < 2 && !s.trash.length) return null; // tom app
+    const sum = await sumOf(s);
+    if (sum === d.sum && !d.feil && Date.now() - d.sist < WEEK) return null;
+    diskFiles ??= await Disk.list();
+    const all = diskFiles, have = new Set(all.map((f) => f.appProperties?.id));
+    let full = null;
+    for (const id of fileIds(s)) {
+      if (have.has(id)) continue;
+      const f = await getAny(id);
+      if (!f) continue; // filen mangler på enheten også
+      try {
+        all.push(await Disk.put({ name: f.name || id, props: { slag: 'fil', id }, blob: new Blob([f.data], { type: f.type }) }));
+      } catch (e) { if (e.message !== 'fullt') throw e; full = e; break; } // listen er liten og kan få plass likevel
+    }
+    const mine = lists(all).filter((f) => f.appProperties.enhet === d.enhet);
+    const dag = new Date().toLocaleDateString('sv'), antall = s.projects.length;
+    // Dagens liste oppdateres, men er det blitt færre prosjekter, får den gamle stå.
+    const today = mine.find((f) => f.appProperties.dag === dag);
+    const old = today && Number(today.appProperties.antall) <= antall ? today : null;
+    const file = await Disk.put({ id: old?.id, name: `liste-${dag}.json`, props: { slag: 'liste', enhet: d.enhet, dag, antall: String(antall) }, blob: new Blob([text], { type: 'application/json' }) });
+    if (old) Object.assign(old, file); else { all.push(file); mine.unshift(file); }
+    if (full) throw full;
+    for (const f of mine.slice(DISK_KEEP)) { await Disk.remove(f.id); all.splice(all.indexOf(f), 1); }
+    return { sist: Date.now(), sum };
+  }
+
+  // Den øverste delen av dialogen Sikkerhetskopi.
+  let diskReady = false;
+  function showDisk() {
+    const box = $('#b-disk'), d = diskState();
+    if (!box) return;
+    if (d) {
+      const state = d.feil ? DISK_ERR[d.feil] : d.sist ? `Sist kopi: ${when(d.sist)}.` : 'Ingen kopi er tatt ennå.';
+      box.innerHTML = `<h3>Automatisk kopi er på</h3><p>${d.epost ? `Google Disk for ${esc(d.epost)}. ` : ''}${state}</p>
+        <div class="rowx">${d.feil === 'logg-inn' ? '<button type="button" class="btn main" data-do="diskstart">Logg inn på nytt</button>' : '<button type="button" class="btn main" data-do="diskrun">Ta kopi nå</button>'}<button type="button" class="btn" data-do="disklist">Hent tilbake</button><button type="button" class="btn text" data-do="diskstop">Koble fra</button></div>`;
+    } else if (diskReady) {
+      box.innerHTML = `<h3>Automatisk kopi</h3><p>Logg inn med Google én gang, så tar appen kopi av seg selv når noe endres. Kopien ligger i din egen Google Disk.</p>
+        <div class="rowx"><button type="button" class="btn main" data-do="diskstart">Koble til Google Disk</button><a class="btn text" href="personvern.html" target="_blank">Personvern</a></div>`;
+    } else {
+      box.innerHTML = '';
+      Disk.server('status').then((x) => { if (x.klar) { diskReady = true; showDisk(); } }, () => {}); // uten nett eller oppsett vises ikke valget
+    }
+  }
+  // Tilbake fra innloggingen hos Google.
+  async function diskBack(how) {
+    if (how !== 'ok') { toast(how === 'avbrutt' ? 'Google Disk ble ikke koblet til. Appen trenger tilgang til mappen sin for å ta kopi.' : 'Fikk ikke koblet til Google Disk. Prøv igjen om litt.'); return; }
+    try {
+      const epost = await Disk.email(); // virker bare når innloggingen er i orden
+      diskFiles = await Disk.list();
+      const old = diskState();
+      setDisk({ enhet: uid() + uid(), sist: 0, sum: '', ...(old?.epost === epost ? old : {}), epost, feil: '' });
+    } catch (e) { diskFiles = null; toast(`Google Disk ble ikke koblet til. ${diskErr(e)}`); return; }
+    if (!worth(S) && lists(diskFiles).length) { diskList('Fant kopier i Google Disk'); return; }
+    const err = await diskRun();
+    toast(err || 'Automatisk kopi er på');
+  }
+  async function diskList(title = 'Hent fra Google Disk') {
+    dialog(title, '<p id="b-msg" role="alert">Henter listen …</p><div id="d-list"></div>', null);
+    const box = $('#d-list');
+    try {
+      diskFiles = await Disk.list();
+      if (!box.isConnected) return;
+      const found = lists(diskFiles).slice(0, 60), mine = diskState()?.enhet;
+      $('#b-msg').textContent = found.length ? 'Kopien du velger, erstatter det som er i appen nå. Du kan angre.' : 'Det ligger ingen kopier der ennå.';
+      box.innerHTML = found.map((f) => {
+        const { antall, enhet } = f.appProperties;
+        return `<div class="pat"><span>${when(Date.parse(f.modifiedTime))}<br><small>${esc(antall)} ${antall === '1' ? 'prosjekt' : 'prosjekter'}, ${enhet === mine ? 'denne enheten' : 'en annen enhet'}</small></span><button type="button" class="btn" data-do="diskget" data-id="${esc(f.id)}">Hent</button></div>`;
+      }).join('');
+    } catch (e) { if (box.isConnected) $('#b-msg').textContent = diskErr(e); }
+  }
+  // Alle filene hentes før noe byttes ut, så et brudd underveis ikke endrer noe.
+  async function diskGet(id) {
+    const msg = $('#b-msg'), box = $('#d-list'), say = (t) => { msg.textContent = t; };
+    box.hidden = true;
+    say('Henter kopien …');
+    try {
+      const raw = JSON.parse(await (await Disk.get(id)).text());
+      if (!Array.isArray(raw?.projects) || !raw.projects.length) throw new Error('tom');
+      const next = clean(raw), ids = fileIds(next);
+      let missing = 0;
+      for (const [i, x] of ids.entries()) {
+        if (!msg.isConnected) return; // lukket imens
+        say(`Henter bilder og oppskrifter, ${i + 1} av ${ids.length} …`);
+        if (await getAny(x)) continue;
+        const f = diskFiles.find((y) => y.appProperties?.id === x);
+        if (!f) { missing++; continue; }
+        await putAny({ id: x, name: f.name, type: f.mimeType, data: await (await Disk.get(f.id)).arrayBuffer() });
+      }
+      await takeCopy(JSON.stringify(S), true);
+      if (!msg.isConnected) return;
+      close();
+      change(missing ? `Kopien er hentet, men ${missing} ${missing === 1 ? 'fil' : 'filer'} manglet i den` : 'Kopien er hentet', () => { S = next; });
+    } catch (e) { box.hidden = false; say(DISK_ERR[e.message] || 'Fikk ikke hentet kopien. Ingenting er endret.'); }
+  }
+  function stopDialog() {
+    dialog('Koble fra Google Disk?', '<p>Appen slutter å ta kopi. Alt på denne enheten blir som før, og kopiene som er tatt, blir liggende i Google Disk.</p><p>Bruker du samme konto på flere enheter, må du kanskje logge inn på nytt der.</p><p id="b-msg" role="alert"></p>', async () => {
+      try { await Disk.server('koble-fra'); } catch (e) { $('#b-msg').textContent = diskErr(e); return false; }
+      Disk.forget();
+      diskFiles = null;
+      setDisk(null);
+      return () => toast('Google Disk er koblet fra');
+    }, 'Koble fra');
+  }
+  addEventListener('online', () => { diskWait = 0; diskSoon(3000); });
+  // Ta med det siste når man går ut av appen, og se etter når man kommer tilbake.
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') diskSoon(3000);
+    else if (diskTimer && Date.now() > diskWait) diskRun();
+  });
 
   /* ---------- Skjermlås ---------- */
 
@@ -1454,6 +1638,11 @@
       }, () => { $('#b-msg').textContent = 'Fikk ikke lagret PDF-ene. Ingenting er endret.'; });
       return false;
     },
+    diskstart: () => { location.href = 'konto.php?start'; return false; },
+    diskrun: (b) => { b.disabled = true; diskRun(true); return false; },
+    disklist: () => { diskList(); return false; },
+    diskget: (b) => { diskGet(b.dataset.id); return false; },
+    diskstop: () => { stopDialog(); return false; },
     reload: () => { setTimeout(() => location.reload(), moving ? 200 : 0); return false; },
     close: () => { close(); return false; },
   };
@@ -1525,13 +1714,15 @@
     settle();
   }
 
+  const fromGoogle = new URLSearchParams(location.search).get('disk'); // se konto.php
   try {
     depth = history.state?.depth || 0;
-    history.scrollRestoration = 'manual'; history.replaceState({ depth }, '', location.pathname + location.search);
+    history.scrollRestoration = 'manual'; history.replaceState({ depth }, '', location.pathname + (fromGoogle === null ? location.search : ''));
   } catch { depth = -1; }
   render();
   awake();
-  protect().catch(() => {}).then(() => { emptyOldTrash(); return tidyFiles(); }).catch(() => {});
+  protect().catch(() => {}).then(() => { emptyOldTrash(); return tidyFiles(); }).catch(() => {})
+    .then(() => (fromGoogle === null ? diskSoon(3000) : diskBack(fromGoogle)));
   // Be om at nettleseren ikke rydder bort tallene, og gjør appen klar til bruk uten nett.
   try {
     navigator.storage?.persist?.().catch(() => {});
