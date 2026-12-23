@@ -48,7 +48,9 @@ const test = base.test.extend({
 const count = (p) => p.locator('.tap b');
 const dlg = (p) => p.locator('#dlg');
 const nav = (p, view) => p.click(`#nav-${view}`);
-const save = async (p) => { await p.click('#dlg .main'); await expect(dlg(p)).toBeHidden(); };
+// Når en dialog lukkes, går nettleseren ett steg tilbake i loggen. Lastes siden på nytt midt i det, avbrytes lastingen.
+const closed = async (p) => { await expect(dlg(p)).toBeHidden(); await p.waitForTimeout(80); };
+const save = async (p) => { await p.click('#dlg .main'); await closed(p); };
 const tap = async (p, times) => { for (let i = 0; i < times; i++) await p.click('.tap'); };
 // Det som er lagret, eller null før appen har lagret noe.
 const state = (p) => p.evaluate(() => JSON.parse(localStorage.getItem('maskevenn')));
@@ -68,7 +70,7 @@ async function addPattern(p, { url, file }) {
   if (file) await p.setInputFiles('#o-file', file);
   await p.click('#dlg .main');
 }
-const skip = async (p) => { await p.click('text=Hopp over'); await expect(dlg(p)).toBeHidden(); };
+const skip = async (p) => { await p.click('text=Hopp over'); await closed(p); };
 
 /* Lagrer data og filer slik en telefon ville hatt dem, før appen åpnes. */
 async function seed(p, site, data, { files = [], safe = [] } = {}) {
