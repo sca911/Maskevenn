@@ -1,6 +1,6 @@
 // Utrullingen bytter ut «dev» med versjonen, så telefonene henter den nye utgaven.
 const VERSION = 'maskevenn-dev';
-const FILES = ['./', 'index.html', 'style.css', 'felling.js', 'lager.js', 'app.js', 'familjen-grotesk.woff2',
+const FILES = ['./', 'index.html', 'style.css', 'felling.js', 'lager.js', 'app.js', 'figtree.woff2',
   'manifest.webmanifest', 'icon.svg', 'icon-180.png', 'icon-192.png', 'icon-512.png'];
 
 self.addEventListener('install', (e) => {

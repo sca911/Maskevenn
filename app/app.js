@@ -6,8 +6,14 @@
   const toolsOf = (p) => [...TYPES[p.type][1], 'typer', 'oketyper'];
   const $ = (s) => document.querySelector(s);
   const esc = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
-  // Som esc, men holder «2 r sm» og «strikk 7» samlet på én linje.
-  const knitText = (s) => esc(s).replace(/2 r sm/g, '2&nbsp;r&nbsp;sm').replace(/øk 1( [HV]\b)?/g, (m) => m.replace(/ /g, '&nbsp;')).replace(/strikk (\d)/g, 'strikk&nbsp;$1');
+  // Skriver kortformen i planene helt ut: «[strikk 6, 2 r sm] × 12» blir «Strikk 6, strikk 2 sammen. Gjør dette 12 ganger.» Hver bolk får sin egen linje.
+  const plain = (t) => String(t).replace(/\[([^\]]+)\] × (\d+)/g, '|$1. Gjør dette $2 ganger.|').split('|')
+    .map((x) => x.replace(/^,? */, '').replace(/,? *$/, '')).filter(Boolean)
+    .map((x) => (x[0].toUpperCase() + x.slice(1)).replace(/([^.:])$/, '$1.')).join('\n')
+    .replace(/^2 r sm|([.:]\s)2 r sm/gi, (m, a = '') => `${a}Strikk 2 sammen`).replace(/2 r sm/g, 'strikk 2 sammen')
+    .replace(/(\d) m (før|gjenstår)/g, (m, n, w) => `${n} ${n === '1' ? 'maske' : 'masker'} ${w}`).replace(/\b1 r\b/g, '1 rett').replace(/: S/g, ': s');
+  // Som esc, men holder tallet sammen med ordet foran.
+  const knitText = (t) => esc(t).replace(/øk 1( [HV]\b)?/g, (m) => m.replace(/ /g, '&nbsp;')).replace(/(strikk|dette) (\d+)/gi, '$1&nbsp;$2').replace(/\n/g, '<br>');
   const num = (v) => (/^\s*\d+([.,]\d+)?\s*$/.test(v) ? Number(v.replace(',', '.')) : NaN);
 
   /* ---------- Tilstand ---------- */
@@ -197,19 +203,55 @@
       document.querySelectorAll(`[data-photo="${CSS.escape(photo)}"]`).forEach((e) => { e.src = photos.get(photo); });
     }
   }
-  // Velg bilde rett fra oversikten, uten å gå veien om «Endre».
-  function pickPhoto(id) {
-    const input = document.createElement('input');
-    input.type = 'file';
-    input.accept = 'image/*';
-    input.addEventListener('change', async () => {
-      if (!input.files[0]) return;
-      try {
-        const photo = await savePhoto(input.files[0]);
-        change('Prosjektbildet er lagret', () => { const p = S.projects.find((x) => x.id === id); if (p) p.photo = photo; });
-      } catch { toast('Fikk ikke brukt bildet. Prøv et JPG- eller PNG-bilde.'); }
-    });
-    input.click();
+  // Henter bildet bak en lenke. Går lenken til en side, brukes bildet siden selv oppgir. Se bilde.php.
+  const PHOTO_ERR = {
+    lenke: 'Lenken ser ikke riktig ut. Kopier hele adressen fra nettleseren.',
+    'ingen-bilder': 'Fant ikke noe bilde på den siden. Lagre bildet på telefonen og velg det her, eller lim inn lenken til selve bildet.',
+    'svarer-ikke': 'Nettstedet slapp oss ikke til. Lagre bildet på telefonen og velg det her.',
+    stort: 'Bildet er for stort. Velg et mindre.',
+    nett: 'Fikk ikke kontakt. Sjekk nettet og prøv igjen, eller velg et bilde fra telefonen.',
+    bilde: 'Fikk ikke brukt bildet. Prøv et JPG- eller PNG-bilde.',
+  };
+  async function webPhoto(url) {
+    let why = 'nett';
+    try {
+      const a = await fetch('bilde.php', { method: 'POST', headers: { 'X-Maskevenn': '1' }, body: url });
+      if (a.ok && /^image\//.test(a.headers.get('content-type'))) return await a.blob();
+      why = (await a.json()).feil || why;
+    } catch { /* Uten nett eller uten PHP på serveren. */ }
+    // Noen nettsteder lar nettleseren hente bildet direkte.
+    try {
+      const a = await fetch(url, { credentials: 'omit', referrerPolicy: 'no-referrer' });
+      if (a.ok && /^image\//.test(a.headers.get('content-type'))) return await a.blob();
+    } catch { /* Stengt for andre nettsteder, det vanlige. */ }
+    throw new Error(why);
+  }
+  const photoFields = (url = '') => `<label class="f">Lim inn lenke til et bilde eller en side<input id="f-url" name="f-url" type="text" inputmode="url" autocomplete="off" autocapitalize="off" maxlength="2000" placeholder="https://" value="${esc(url)}"></label>
+      <label class="f">Eller velg et bilde<input id="f-file" type="file" accept="image/*"></label>`;
+  // Lagrer bildet fra skjemaet og gir id-en, tom tekst når ingenting er valgt. Ved feil står grunnen i skjemaet.
+  async function photoFromForm() {
+    const file = $('#f-file').files[0], text = $('#f-url').value.trim(), msg = $('#b-msg');
+    if (!file && !text) return '';
+    try {
+      const url = file ? '' : cleanUrl(text);
+      if (!file && !url) throw new Error('lenke');
+      msg.textContent = file ? '' : 'Henter bildet …';
+      const got = file || await webPhoto(url);
+      return await savePhoto(got).catch(() => { throw new Error('bilde'); });
+    } catch (e) {
+      msg.textContent = PHOTO_ERR[e.message] || PHOTO_ERR.nett;
+      return null;
+    }
+  }
+  function photoDialog(p) {
+    const page = p.photo ? '' : p.patterns.find((x) => x.kind === 'lenke')?.url || '';
+    dialog('Prosjektbilde', `${photoFields(page)}<p><small>${page ? 'Lenken til oppskriften er fylt inn. ' : ''}Bildet lagres på denne enheten, så det blir værende selv om siden forsvinner.</small></p><p id="b-msg" role="alert"></p>`, async () => {
+      const photo = await photoFromForm();
+      if (photo === '') $('#b-msg').textContent = 'Lim inn en lenke eller velg et bilde.';
+      if (!photo) return false;
+      const now = S.projects.find((x) => x.id === p.id); // tilstanden kan være lest inn på nytt imens
+      if (now) now.photo = photo;
+    }, 'Bruk bildet', p.photo ? `<button type="button" class="btn del" data-do="delphoto" data-p="${esc(p.id)}">Fjern bildet</button>` : '');
   }
 
   let thumbsBusy = false, thumbsAgain = false;
@@ -246,7 +288,7 @@
   async function openFile(id, how) {
     let f;
     try { f = await getFile(id); } catch { f = null; }
-    if (!f) { toast('Filen ligger ikke på denne enheten. Last den opp på nytt.'); return; }
+    if (!f) { close(); toast('Filen ligger ikke på denne enheten. Last den opp på nytt.'); return; }
     const file = new File([f.data], f.name, { type: f.type });
     if (how === 'app' && navigator.canShare?.({ files: [file] })) {
       try { await navigator.share({ files: [file] }); return; } catch (e) { if (e.name === 'AbortError') return; }
@@ -274,16 +316,34 @@
       <div class="rowx"><button class="btn" data-do="file" data-id="${id}" data-how="${how}">${phone ? 'Åpne i app' : 'Åpne'}</button>${phone ? `<button class="btn text" data-do="file" data-id="${id}" data-how="ned">Last ned</button>` : ''}${del}</div></div></div>`;
   }
 
-  function card(p) {
+  // Tegningen som vises til prosjektet har fått eget bilde.
+  const mitten = (t) => `<g transform="${t}"><path fill="var(--g1)" d="M22 96V46C22 18 32 4 47 4S72 18 72 46V96ZM70 74C78 66 80 52 88 46C97 41 104 50 100 60C95 74 86 86 70 92Z"/><rect x="18" y="94" width="58" height="26" rx="6" fill="var(--g2)"/><path d="M28 99V115M37.5 99V115M47 99V115M56.5 99V115M66 99V115" stroke="var(--g3)" stroke-width="2" stroke-linecap="round"/></g>`;
+  const ART = {
+    votter: `<g transform="translate(11 9) scale(.86)">${mitten('translate(106 10) rotate(9 47 60)')}${mitten('translate(100 6) scale(-1 1) rotate(9 47 60)')}</g>`,
+    genser: '<path fill="var(--g1)" d="M72 16C84 24 116 24 128 16L158 30C166 35 169 42 171 52L184 112L160 118L148 70V122H52V70L40 118L16 112L29 52C31 42 34 35 42 30Z"/><path fill="var(--g2)" d="M72 16C84 24 116 24 128 16L134 19C124 38 76 38 66 19ZM52 114H148V126Q148 130 144 130H56Q52 130 52 126ZM17.5 105L41 111L39 121Q38 125 34 124L18 120Q14 119 15 115ZM182.5 105L159 111L161 121Q162 125 166 124L182 120Q186 119 185 115Z"/><path d="M50 52C70 68 130 68 150 52M53 64C74 80 126 80 147 64" fill="none" stroke="var(--g3)" stroke-width="4" stroke-linecap="round" stroke-dasharray="1 10"/>',
+    skjerf: '<path d="M64 118V130M72 118V130M80 118V130M88 118V130M96 118V130" stroke="var(--g2)" stroke-width="3.5" stroke-linecap="round"/><path fill="var(--g1)" d="M60 44H100V118H60Z"/><path fill="var(--g3)" d="M60 96H100V104H60ZM60 82H100V90H60Z"/><ellipse cx="100" cy="34" rx="54" ry="18" fill="var(--g2)"/><ellipse cx="100" cy="31" rx="34" ry="8" fill="var(--g3)"/><path fill="var(--g1)" d="M46 34C50 50 150 50 154 34C156 66 44 66 46 34Z"/>',
+    lue: '<circle cx="100" cy="20" r="15" fill="var(--g2)"/><path fill="var(--g1)" d="M46 98C46 54 66 30 100 30S154 54 154 98Z"/><path d="M57 78C78 88 122 88 143 78" fill="none" stroke="var(--g3)" stroke-width="4" stroke-linecap="round" stroke-dasharray="1 10"/><rect x="40" y="92" width="120" height="32" rx="10" fill="var(--g2)"/><path d="M54 99V117M68 99V117M82 99V117M96 99V117M110 99V117M124 99V117M138 99V117" stroke="var(--g3)" stroke-width="2.5" stroke-linecap="round" opacity=".7"/>',
+    annet: '<path d="M138 104C156 124 168 108 184 118" fill="none" stroke="var(--g1)" stroke-width="4" stroke-linecap="round"/><circle cx="100" cy="68" r="52" fill="var(--g1)"/><path d="M58 44C82 60 106 84 118 112M72 28C98 44 124 70 136 98M92 18C116 30 138 52 148 76M52 78C72 86 90 100 98 118" fill="none" stroke="var(--g2)" stroke-width="4" stroke-linecap="round"/>',
+  };
+  const art = (p) => (p.photo ? `<img class="photo" data-photo="${esc(p.photo)}" src="${photos.get(p.photo) || 'data:,'}" alt="">` : `<svg viewBox="0 0 200 136" aria-hidden="true">${ART[p.type]}</svg>`);
+  const dots = '<svg width="20" height="20" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><circle cx="4" cy="10" r="2"/><circle cx="10" cy="10" r="2"/><circle cx="16" cy="10" r="2"/></svg>';
+
+  // Det siste prosjektet vises stort, resten som rader.
+  function card(p, big) {
     const w = words(p), n = nowInfo(p);
-    let status = n.plan?.round ? `${p.plan.title}: ${n.plan.k + 1} av ${p.plan.rounds.length}` : p.goal ? `${Math.min(p.count, p.goal)} av ${amount(p.goal, w)}` : TYPES[p.type][0];
+    let status = n.plan?.round ? `${p.plan.title}: ${n.plan.k + 1} av ${p.plan.rounds.length}` : p.goal ? `${Math.min(p.count, p.goal)} av ${amount(p.goal, w)}` : big ? '' : TYPES[p.type][0];
     if (p.done) status = 'Ferdig strikket';
     else if (p.her) status = p.her;
-    return `<article class="card" data-yarn="${p.yarn}"><button class="face${p.photo ? ' pic' : ''}" data-do="open" data-id="${esc(p.id)}" aria-label="Åpne ${esc(p.name)}, ${amount(p.count, w)} ferdig">
-      ${p.photo ? `<img class="photo" data-photo="${esc(p.photo)}" src="${photos.get(p.photo) || 'data:,'}" alt="">` : ''}<span class="who"><strong>${esc(p.name)}</strong><small>${esc(status)}</small></span><span class="n"><b>${p.count}</b><small>${p.count === 1 ? w.one : w.many}</small></span>
-      ${p.photo ? '' : `<span class="strip">${fabric(p)}</span>`}</button>
-      ${p.patterns.map(patternRow).join('')}
-      <div class="pat"><button class="btn text" data-do="pattern" data-p="${esc(p.id)}">Ny oppskrift</button><button class="btn text" data-do="photo" data-p="${esc(p.id)}">${p.photo ? 'Bytt bilde' : 'Velg bilde'}</button><button class="btn text" data-do="edit" data-p="${esc(p.id)}">Endre</button><button class="btn text" data-do="archive" data-p="${esc(p.id)}">${p.done ? 'Ta ut av arkivet' : 'Arkiver'}</button></div></article>`;
+    return `<article class="card${big ? ' big' : ''}" data-yarn="${p.yarn}"><button class="face" data-do="open" data-id="${esc(p.id)}" aria-label="Åpne ${esc(p.name)}, ${amount(p.count, w)} ferdig">
+      <span class="art">${art(p)}</span><span class="who"><strong>${esc(p.name)}</strong>${status ? `<small>${esc(status)}</small>` : ''}</span><span class="n"><b>${p.count}</b><small> ${p.count === 1 ? w.one : w.many} ferdig</small></span>${big ? '<span class="go">Strikk videre</span>' : ''}</button>
+      <button class="more" data-do="menu" data-p="${esc(p.id)}" aria-label="Mer om ${esc(p.name)}">${dots}</button></article>`;
+  }
+  // Alt som gjelder ett prosjekt, uten å måtte åpne telleren.
+  function menuDialog(p) {
+    const line = (act, name) => `<button type="button" class="line" data-do="${act}" data-p="${esc(p.id)}">${name}</button>`;
+    dialog(esc(p.name), `${p.patterns.length ? `<div class="pats">${p.patterns.map(patternRow).join('')}</div>` : ''}
+      <div>${line('pattern', 'Legg til oppskrift')}${line('photo', p.photo ? 'Bytt prosjektbilde' : 'Velg prosjektbilde')}${line('edit', 'Endre prosjektet')}${line('archive', p.done ? 'Ta ut av arkivet' : 'Flytt til arkivet')}</div>`, null);
+    makeThumbs();
   }
   const DAY = 864e5;
   const daysSince = (t) => Math.floor((Date.now() - t) / DAY);
@@ -299,16 +359,17 @@
   function oversikt() {
     const on = byUsed(false), done = byUsed(true).length;
     const link = (act, name, n = '', extra = '') => `<button class="line" data-do="${act}" ${extra}><span>${name}</span><b>${n}</b></button>`;
-    return `<div class="head pad"><h1>Strikkeprosjekter</h1></div>
-      <div class="panel pad"><div class="rowx"><button class="btn main" data-do="newproject">Nytt prosjekt</button><button class="btn" data-do="view" data-v="fasthet">Strikkefasthet</button></div>${backupNotice()}
-      ${on.length ? `<div class="cards">${on.map(card).join('')}</div>` : '<p>Alt er ferdig strikket. Lag et nytt prosjekt når du legger opp igjen.</p>'}
-      <div>${link('view', 'Arkiv med ferdige prosjekter', done, 'data-v="arkiv"')}${link('trash', 'Papirkurv', S.trash.length)}${link('backup', 'Sikkerhetskopi')}</div>
+    return `<div class="head pad"><div class="title"><h1>Mine prosjekter</h1><button class="round" data-do="newproject" aria-label="Nytt prosjekt">${icon('M12 5V19M5 12H19')}</button></div></div>
+      <div class="panel pad">${backupNotice()}
+      ${on.length ? `<div class="cards">${on.map((p, i) => card(p, !i)).join('')}</div>` : '<p>Alt er ferdig strikket. Lag et nytt prosjekt når du legger opp igjen.</p>'}
+      <div>${link('view', 'Strikkefasthet', '', 'data-v="fasthet"')}${link('view', 'Arkiv med ferdige prosjekter', done || '', 'data-v="arkiv"')}${link('trash', 'Papirkurv', S.trash.length || '')}${link('backup', 'Sikkerhetskopi')}</div>
       ${installed ? '' : `<p><small>Legg Maskevenn på hjemskjermen før du begynner å telle. iPhone: Del, og så «Legg til på Hjem-skjerm» i Safari. Android: menyen i Chrome, og så «Installer app».</small></p>`}</div>`;
   }
-  const back = '<button class="backto" data-do="view" data-v="prosjekter">Til prosjektene</button>';
+  const icon = (d) => `<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${d}"/></svg>`;
+  const back = `<button class="backto" data-do="view" data-v="prosjekter" aria-label="Til prosjektene">${icon('M15 5L8 12L15 19')}</button>`;
   function arkivView() {
     const done = byUsed(true);
-    return `<div class="head pad">${back}<h1>Arkiv</h1></div><div class="panel pad">${done.length ? `<div class="cards">${done.map(card).join('')}</div>` : '<p>Arkivet er tomt. Trykk «Arkiver» på et prosjekt når det er ferdig strikket. Alt i prosjektet blir med.</p>'}</div>`;
+    return `<div class="top pad">${back}<h1>Arkiv</h1></div><div class="panel pad">${done.length ? `<div class="cards">${done.map((p) => card(p)).join('')}</div>` : '<p>Arkivet er tomt. Velg «Flytt til arkivet» under de tre prikkene når det er ferdig strikket. Alt i prosjektet blir med.</p>'}</div>`;
   }
 
   /* ---------- Papirkurv ---------- */
@@ -348,7 +409,7 @@
   }
   function fasthetView() {
     const f = (k, label) => `<label class="f">${label}<input id="t-${k}" data-t="${k}" inputmode="decimal" autocomplete="off" maxlength="6" value="${esc(S.fasthet[k])}"></label>`;
-    return `<div class="head pad">${back}<h1>Strikkefasthet</h1></div><div class="panel pad">
+    return `<div class="top pad">${back}<h1>Strikkefasthet</h1></div><div class="panel pad">
       <h2>Oppskriften, på 10 cm</h2><div class="grid">${f('onskM', 'Masker')}${f('onskO', 'Omganger, hvis oppgitt')}</div>
       <h2>Prøvelappen din</h2><div class="grid">${f('minM', 'Masker')}${f('minO', 'Omganger')}${f('over', 'Målt over (cm)')}${f('mm', 'Pinne (mm)')}</div>
       <div class="grid">${f('antall', 'Masker å legge opp, hvis du vil regne om')}</div>
@@ -393,32 +454,29 @@
       else if (k >= 0) {
         const next = p.plan.rounds.findIndex((x, j) => j > k && (x.dec || x.inc));
         out.plan = { k, round, next: next < 0 ? 0 : next - k, before: round.sts + round.dec - (round.inc || 0) };
-        out.text = round.text;
+        out.text = plain(round.text);
         out.hit = round.dec > 0 || round.inc > 0;
       } else out.plan = { wait: true };
     }
     const hits = p.items.filter((i) => i.type === 'minne' && itemInfo(i, r).hit).map((i) => i.name);
     if (hits.length) {
-      out.text = [...(out.hit ? [out.text] : []), ...hits].join('. ');
+      out.text = `${out.hit ? `${out.text} ` : ''}${hits.join('. ')}`;
       out.hit = true;
     }
     return out;
   }
 
-  // Strikketøyet: én rad masker per omgang, nyeste øverst mot pinnen. Hver tiende rad er lys.
-  function fabric(p) {
-    const W = 760, w = 24, h = 18, n = Math.min(p.count, 18);
-    const row = (y, cls) => `<use href="#r" y="${y}" stroke="var(${cls})"/>`;
-    let rows = '';
-    for (let i = 0; i < n; i++) rows += row(24 + i * h, (p.count - i) % 10 === 0 ? '--contrast' : '--yarn-hi');
-    let vs = '', loops = '';
-    for (let x = 0; x < W; x += w) {
-      vs += `M${x + 4} 0l8 15M${x + 20} 0l-8 15`;
-      loops += `M${x + 6} 24V11a6 6 0 0 1 12 0v13`;
-    }
-    return `<svg viewBox="0 0 ${W} 300" preserveAspectRatio="xMidYMin slice" aria-hidden="true"><defs><path id="r" d="${vs}" stroke-width="7" stroke-linecap="round"/></defs>
-      <g class="rows">${rows}</g><rect width="${W}" height="24" fill="var(--yarn)"/>
-      <path d="M0 13H${W}" stroke="#fff" stroke-width="8"/><path d="${loops}" fill="none" stroke="var(--${p.count && p.count % 10 === 0 ? 'contrast' : 'yarn-hi'})" stroke-width="5"/></svg>`;
+  // Ringen rundt tallet fylles etter hvor langt planen eller målet er kommet.
+  function progress(p) {
+    const pl = nowInfo(p).plan;
+    if (pl?.done) return 1;
+    if (pl?.round) return pl.k / p.plan.rounds.length;
+    return p.goal && !pl ? Math.min(1, p.count / p.goal) : 0;
+  }
+  function dial(p) {
+    const part = progress(p), len = 2 * Math.PI * 132;
+    return `<svg viewBox="0 0 300 300" aria-hidden="true"><circle cx="150" cy="150" r="132" fill="var(--card)" stroke="var(--mid)" stroke-width="12"/>
+      ${part ? `<circle cx="150" cy="150" r="132" fill="none" stroke="var(--btn)" stroke-width="12" stroke-linecap="round" stroke-dasharray="${(len * part).toFixed(1)} ${len.toFixed(1)}" transform="rotate(-90 150 150)"/>` : ''}</svg>`;
   }
 
   function nowCard(p, w) {
@@ -435,17 +493,16 @@
       else foot += turn ? `. Siste ${word} i planen.` : '.';
     } else if (pl?.done) foot = `Planen «${esc(p.plan.title)}» er ferdig, du har ${p.plan.rounds.at(-1).sts} masker.`;
     else if (pl?.wait) foot = `Planen starter på ${w.one} ${p.plan.at - p.plan.start + 2}.`;
-    const goal = p.goal ? `<div class="bar"><i style="width:${Math.min(100, (100 * p.count) / p.goal)}%"></i></div>
-      <small>${p.count >= p.goal ? `Målet på ${amount(p.goal, w)} er nådd` : `${p.goal - p.count} igjen til ${p.goal}`}</small>` : '';
+    const goal = p.goal ? `<small>${p.count >= p.goal ? `Målet på ${amount(p.goal, w)} er nådd` : `${p.goal - p.count} igjen til ${p.goal}`}</small>` : '';
     return `<section class="now pad${n.hit ? ' hit' : ''}"><small>${small}</small>
       ${n.text ? `<p class="do">${knitText(n.text)}</p>` : ''}${foot ? `<small>${foot}</small>` : ''}${goal}
       ${p.plan ? `<div class="rowx"><button class="btn text" data-do="plan">Se hele planen</button></div>` : ''}</section>`;
   }
 
   function itemRow(p, i, w) {
-    const edit = `<button class="round" data-do="item" data-id="${esc(i.id)}" aria-label="Endre ${esc(i.name)}"><svg width="20" height="20" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><circle cx="4" cy="10" r="2"/><circle cx="10" cy="10" r="2"/><circle cx="16" cy="10" r="2"/></svg></button>`;
+    const edit = `<button class="round" data-do="item" data-id="${esc(i.id)}" aria-label="Endre ${esc(i.name)}">${dots}</button>`;
     if (i.type === 'teller') {
-      return `<div class="item pad"><div class="grow"><strong>${esc(i.name)}</strong><small>Egen teller</small></div>
+      return `<div class="item"><div class="grow"><strong>${esc(i.name)}</strong><small>Egen teller</small></div>
         <button class="round" data-do="sub" data-id="${esc(i.id)}" data-by="-1" aria-label="Trekk fra 1 på ${esc(i.name)}">−</button><output>${i.count}</output>
         <button class="round" data-do="sub" data-id="${esc(i.id)}" data-by="1" aria-label="Legg til 1 på ${esc(i.name)}">+</button>${edit}</div>`;
     }
@@ -455,52 +512,65 @@
     else if (s.done) text = `Ferdig, ${i.times} ganger`;
     else if (i.type === 'rapport') text = `Rapport nr. ${s.lap}${i.times ? ` av ${i.times}` : ''}`;
     else text = s.hit ? `Gjøres på denne ${w.the}${i.times ? `, ${s.lap} av ${i.times}` : ''}` : s.next ? `Neste om ${amount(s.next, w)}` : `Ferdig, ${i.times} ganger`;
-    return `<div class="item pad${s.hit && i.type === 'minne' ? ' hit' : ''}"><div class="grow"><strong>${esc(i.name)}</strong><small>${text}</small></div>
+    return `<div class="item${s.hit && i.type === 'minne' ? ' hit' : ''}"><div class="grow"><strong>${esc(i.name)}</strong><small>${text}</small></div>
       ${i.type === 'rapport' && s.pos ? `<output aria-label="${w.one} ${s.pos} av ${i.every}">${s.pos}/${i.every}</output>` : ''}${edit}</div>`;
   }
 
   function facts(p, w) {
     const gauge = [p.fastM && `${esc(p.fastM)} masker`, p.fastO && `${esc(p.fastO)} ${w.many}`].filter(Boolean).join(' og ');
     const list = [['Garn', esc(p.garn)], ['Pinner', esc(p.pinner)], ['Strikkefasthet', gauge && `${gauge} på 10 cm`]].filter(([, v]) => v);
-    return list.length ? `<dl class="facts pad">${list.map(([a, b]) => `<div><dt>${a}</dt><dd>${b}</dd></div>`).join('')}</dl>` : '';
+    return list.length ? `<dl class="box facts">${list.map(([a, b]) => `<div><dt>${a}</dt><dd>${b}</dd></div>`).join('')}</dl>` : '';
   }
   const wakeOk = 'wakeLock' in navigator;
+  // Én oppskrift åpnes rett fra toppen. Er det flere, velger man i listen.
+  function patternTop(p) {
+    const [x, more] = p.patterns, how = phone ? 'app' : 'vis';
+    if (x && !more && x.kind === 'lenke') return `<a class="quiet" href="${esc(x.url)}" target="_blank" rel="noopener noreferrer">Oppskrift</a>`;
+    if (x && !more) return `<button class="quiet" data-do="file" data-id="${esc(x.id)}" data-how="${how}">Oppskrift</button>`;
+    return `<button class="quiet" data-do="${x ? 'menu' : 'pattern'}" data-p="${esc(p.id)}">Oppskrift</button>`;
+  }
   function tellerView() {
-    const p = cur(), w = words(p);
-    return `<div class="top pad"><h1 class="name"><span>${esc(p.name)}</span></h1>
-        ${wakeOk ? `<button class="quiet" data-do="awake" aria-pressed="${S.awake}">Skjerm på</button>` : ''}
-        <button class="quiet" data-do="edit">Endre</button></div>
+    const p = cur(), w = words(p), zero = p.count ? '' : 'disabled';
+    return `<div class="top pad">${back}<h1>${esc(p.name)}</h1>${patternTop(p)}</div>
       <button class="tap${p.count > 999 ? ' long' : ''}" data-do="plus" aria-label="${amount(p.count, w)} ferdig. Trykk når ${w.the} er ferdig.">
-        <b>${p.count}</b><span class="cap">${p.count ? `${p.count === 1 ? w.one : w.many} ferdig` : `Trykk når første ${w.one} er ferdig`}</span><span class="knit">${fabric(p)}</span></button>
-      <div class="step3 pad"><button class="btn" data-do="minus" ${p.count ? '' : 'disabled'}>Én tilbake</button>
-        <button class="btn" data-do="set">Sett tall</button><button class="btn" data-do="reset" ${p.count ? '' : 'disabled'}>Nullstill</button></div>
-      ${nowCard(p, w)}<div class="here pad"><label class="f">Her er jeg i oppskriften<input id="here" data-here maxlength="300" autocomplete="off" placeholder="For eksempel side 3, nederste diagram" value="${esc(p.her)}"></label></div>${facts(p, w)}<section class="pats pad" aria-label="Oppskrift">${p.patterns.map(patternRow).join('')}<div class="pat"><button class="btn text" data-do="pattern">${p.patterns.length ? 'Legg til mer' : 'Legg til oppskrift'}</button></div></section>${p.items.map((i) => itemRow(p, i, w)).join('')}
-      <div class="add pad"><button class="btn" data-do="item">Legg til rapport, påminnelse eller teller</button></div>
-      ${p.note ? `<div class="note pad">${esc(p.note)}</div>` : ''}`;
+        ${dial(p)}<b>${p.count}</b><span class="cap">${p.count === 1 ? w.one : w.many} ferdig</span></button>
+      ${nowCard(p, w)}
+      <div class="press pad"><button class="round" data-do="minus" aria-label="Én tilbake" ${zero}>${icon('M5 12H19')}</button><button class="btn main" data-do="plus" id="ferdig">${w.one[0].toUpperCase() + w.one.slice(1)} ferdig</button></div>
+      <div class="panel pad"><label class="f">Her er jeg i oppskriften<input id="here" data-here maxlength="300" autocomplete="off" placeholder="For eksempel side 3, nederste diagram" value="${esc(p.her)}"></label>
+      ${p.items.length ? `<div class="box">${p.items.map((i) => itemRow(p, i, w)).join('')}</div>` : ''}
+      ${p.patterns.length ? `<section class="box pats" aria-label="Oppskrift">${p.patterns.map(patternRow).join('')}</section>` : ''}
+      ${facts(p, w)}${p.note ? `<div class="box note">${esc(p.note)}</div>` : ''}
+      <div class="add"><button class="line" data-do="item">Legg til rapport, påminnelse eller teller</button><button class="line" data-do="pattern">Legg til oppskrift</button><button class="line" data-do="set">Sett tall</button><button class="line" data-do="reset" ${zero}>Nullstill telleren</button>
+        ${wakeOk ? `<button class="line" data-do="awake" aria-pressed="${S.awake}"><span>Hold skjermen på</span><b>${S.awake ? 'På' : 'Av'}</b></button>` : ''}<button class="line" data-do="edit">Endre prosjektet</button></div></div>`;
   }
 
   /* ---------- Felle- og økeguide ---------- */
 
   const field = (g, f, label, mode = 'numeric') => `<label class="f">${label}<input id="g-${g}-${f}" data-g="${g}" data-f="${f}" inputmode="${mode}" autocomplete="off" maxlength="6" value="${esc(cur().guide[g][f])}"></label>`;
+  // Tallfelt med knapper for én mer og én mindre, så man slipper tastaturet for små endringer.
+  const stepper = (g, f, label) => {
+    const id = `g-${g}-${f}`, b = (by, name, d) => `<button type="button" class="round" data-do="nudge" data-for="${id}" data-by="${by}" aria-label="${name}, ${label}">${icon(d)}</button>`;
+    return `<div class="stepf"><label for="${id}">${label}</label>${b(-1, 'Én færre', 'M5 12H19')}<input id="${id}" data-g="${g}" data-f="${f}" inputmode="numeric" autocomplete="off" maxlength="6" value="${esc(cur().guide[g][f])}">${b(1, 'Én mer', 'M12 5V19M5 12H19')}</div>`;
+  };
   const radios = (g, f, legend, opts) => `<fieldset class="seg"><legend>${legend}</legend>${opts.map(([v, t]) =>
     `<label><input type="radio" name="g-${g}-${f}" id="g-${g}-${f}-${v}" data-g="${g}" data-f="${f}" value="${v}" ${String(cur().guide[g][f]) === String(v) ? 'checked' : ''}><span>${t}</span></label>`).join('')}</fieldset>`;
   const flatPick = (g) => radios(g, 'flat', 'Hvordan strikker du?', [[false, 'Rundt'], [true, 'Fram og tilbake']]);
 
   function ring(e, flat, what = 'Fellingene') {
-    const dots = e.marks.map((m) => m / e.sts);
+    const spots = e.marks.map((m) => m / e.sts);
     if (flat) {
       return `<svg class="sil" viewBox="0 0 330 74" role="img" aria-label="${what} fordelt på pinnen"><path d="M12 30H318" stroke="var(--yarn-hi)" stroke-width="12" stroke-linecap="round"/>
-        ${dots.map((d) => `<circle cx="${(318 - d * 306).toFixed(1)}" cy="30" r="${e.count > 40 ? 3 : 6}" fill="var(--ink)"/>`).join('')}
+        ${spots.map((d) => `<circle cx="${(318 - d * 306).toFixed(1)}" cy="30" r="${e.count > 40 ? 3 : 6}" fill="var(--ink)"/>`).join('')}
         <text x="318" y="64" text-anchor="end" font-size="14">Start</text><text x="12" y="64" font-size="14">Slutt</text></svg>`;
     }
     const xy = (d, r) => { const a = d * 2 * Math.PI - Math.PI / 2; return [165 - r * Math.cos(a), 165 + r * Math.sin(a)].map((v) => v.toFixed(1)); };
     const label = e.count <= 20 ? e.gaps.map((g, i) => {
-      const a = i ? dots[i - 1] : 0;
-      const [x, y] = xy((a + dots[i]) / 2, 146);
+      const a = i ? spots[i - 1] : 0;
+      const [x, y] = xy((a + spots[i]) / 2, 146);
       return `<text x="${x}" y="${Number(y) + 5}" text-anchor="middle" font-size="14">${g}</text>`;
     }).join('') : '';
     return `<svg class="ring" viewBox="0 0 330 330" role="img" aria-label="${what} fordelt rundt omgangen"><circle cx="165" cy="165" r="118" fill="none" stroke="var(--yarn-hi)" stroke-width="14"/>
-      ${dots.map((d) => { const [x, y] = xy(d, 118); return `<circle cx="${x}" cy="${y}" r="${e.count > 40 ? 3 : 7}" fill="var(--ink)"/>`; }).join('')}
+      ${spots.map((d) => { const [x, y] = xy(d, 118); return `<circle cx="${x}" cy="${y}" r="${e.count > 40 ? 3 : 7}" fill="var(--ink)"/>`; }).join('')}
       <path d="M165 34V62" stroke="var(--ink)" stroke-width="3"/><text x="165" y="82" text-anchor="middle" font-size="14">Start</text>
       <text x="165" y="172" text-anchor="middle" font-size="42" font-weight="700">${e.after}</text><text x="165" y="196" text-anchor="middle" font-size="15">masker etterpå</text></svg>`;
   }
@@ -522,11 +592,15 @@
       if (!turn(r) && last && !turn(last.r)) last.b = i;
       else out.push({ r, a: i, b: i });
     });
-    return `<ol class="steps">${out.map(({ r, a, b }) => `<li class="${turn(r) ? 'd' : ''}" ${at >= a && at <= b ? 'aria-current="step"' : ''}><span>${w.one[0].toUpperCase() + w.one.slice(1)} ${a + 1}${b > a ? `–${b + 1}` : ''}</span><b>${knitText(r.text)}${at >= a && at <= b ? ' (her er du)' : ''}</b><span>${r.sts} m</span></li>`).join('')}</ol>`;
+    return `<ol class="steps">${out.map(({ r, a, b }) => `<li class="${turn(r) ? 'd' : ''}" ${at >= a && at <= b ? 'aria-current="step"' : ''}><span>${w.one[0].toUpperCase() + w.one.slice(1)} ${a + 1}${b > a ? `–${b + 1}` : ''}</span><b>${knitText(plain(r.text))}${at >= a && at <= b ? ' (her er du)' : ''}</b><span>${r.sts} m</span></li>`).join('')}</ol>`;
   };
 
+  let drawOpen = false; // om tegningen er foldet ut, huskes mens man endrer tallene
+  const drawing = (svg) => `<details data-draw ${drawOpen ? 'open' : ''}><summary>Vis på tegning</summary>${svg}</details>`;
+  const resBox = (big, small) => `<div class="res"><span>Slik gjør du</span><div class="big">${big}</div><small>${small}</small></div>${follow()}`;
+  const linesOut = (e) => e.lines.map((l) => `<p>${knitText(plain(l))}</p>`).join('');
   let offer = null; // planen «Følg i telleren» legger inn
-  const follow = () => `<button class="btn" data-do="follow">Følg i telleren til «${esc(cur().name)}»</button>`;
+  const follow = () => `<button class="btn main" data-do="follow">Bruk i telleren</button>`;
 
   function result() {
     const g = cur().guide[cur().guide.tab], t = cur().guide.tab, n = (v) => num(v);
@@ -536,7 +610,7 @@
       if (g.mode === 'til' && n(g.dec) >= n(g.sts)) return `<p class="err">Masker etterpå må være færre enn masker nå.</p>`;
       if (e.error) return `<p class="err">${e.error}</p>`;
       offer = { title: `Fell ${e.count} jevnt`, flat: g.flat, rounds: [{ dec: e.count, sts: e.after, text: e.lines.join(', ') }] };
-      return `<div class="res"><div class="big">${e.lines.map((l) => `<p>${knitText(l)}</p>`).join('')}</div><small>${e.sts} masker blir til ${e.after}.</small><br>${follow()}</div>${ring(e, g.flat)}`;
+      return `${resBox(linesOut(e), `Da har du ${e.after} masker.`)}${drawing(ring(e, g.flat))}`;
     }
     if (t === 'okejevn') {
       const add = g.mode === 'antall' ? n(g.inc) : n(g.inc) - n(g.sts);
@@ -544,15 +618,14 @@
       const e = Felling.increase(n(g.sts), add, g.flat);
       if (e.error) return `<p class="err">${e.error}</p>`;
       offer = { title: `Øk ${e.count} jevnt`, flat: g.flat, rounds: [{ dec: 0, inc: e.count, sts: e.after, text: e.lines.join(', ') }] };
-      return `<div class="res"><div class="big">${e.lines.map((l) => `<p>${knitText(l)}</p>`).join('')}</div><small>${e.sts} masker blir til ${e.after}.</small><br>${follow()}</div>${ring(e, g.flat, 'Økningene')}`;
+      return `${resBox(linesOut(e), `Da har du ${e.after} masker.`)}${drawing(ring(e, g.flat, 'Økningene'))}`;
     }
     if (t === 'lue') {
       const c = Felling.crown(n(g.sts), n(g.n), g.rhythm);
       if (c.error) return `<p class="err">${c.error}</p>`;
       offer = { title: topName(), flat: false, rounds: c.rounds };
-      return `<div class="res"><div class="big"><p>${c.rounds.length} omganger, ${c.decRounds} av dem med felling</p></div>
-        <small>${c.rest ? `${c.start} går ikke opp i ${c.per}, så første omgang jevner ut med ${c.rest} ekstra. ` : ''}Til slutt klipper du tråden, trekker den gjennom de ${c.end} siste maskene og strammer.</small><br>${follow()}</div>
-        ${silhouette(c.rounds, c.start)}${planList(c.rounds, words({}))}`;
+      return `${resBox(`<p>${c.rounds.length} omganger, ${c.decRounds} av dem med felling</p>`, `${c.rest ? `${c.start} går ikke opp i ${c.per}, så første omgang jevner ut med ${c.rest} ekstra. ` : ''}Til slutt klipper du tråden, trekker den gjennom de ${c.end} siste maskene og strammer.`)}
+        ${drawing(silhouette(c.rounds, c.start))}${planList(c.rounds, words({}))}`;
     }
     const up = t === 'okeform', verb = up ? 'Øk' : 'Fell';
     const f = Felling.shape(n(g.start), n(g.end), n(g.len), g.kind, g.flat, up);
@@ -562,9 +635,8 @@
     }
     offer = { title: g.kind === 'raglan' ? 'Raglan' : up ? 'Økning i sidene' : 'Ermefelling', flat: g.flat, rounds: f.rounds };
     const every = f.turns === 1 ? `${verb} én gang` : f.max === 1 ? `${verb} på hver ${w.one}` : `${verb} hver ${f.min === f.max ? f.min : `${f.min}. til ${f.max}`}. ${w.one}`;
-    return `<div class="res"><div class="big"><p>${every}${f.turns > 1 ? `, ${f.turns} ganger` : ''}</p></div>
-      <small>${f.per} masker hver gang, fra ${f.start} til ${f.end}. ${g.flat ? 'Alt havner på rettsiden når første pinne er fra retten.' : ''}</small><br>${follow()}</div>
-      ${silhouette(f.rounds, f.start)}${planList(f.rounds, w)}`;
+    return `${resBox(`<p>${every}${f.turns > 1 ? `, ${f.turns} ganger` : ''}</p>`, `${f.per} masker hver gang, fra ${f.start} til ${f.end}. ${g.flat ? 'Alt havner på rettsiden når første pinne er fra retten.' : ''}`)}
+      ${drawing(silhouette(f.rounds, f.start))}${planList(f.rounds, w)}`;
   }
 
   // Tegning av fellingene: masken som ligger øverst viser hvilken vei den heller.
@@ -610,30 +682,31 @@
       <li>La én rett maske stå mellom økningen og merket.</li>
       <li>Blir det hull ved en løftet økning, har du trolig strikket i feil løkke. Den skal vris.</li></ul>`;
 
+  let moreOpen = false;
   const topName = () => (cur().type === 'votter' ? 'Rund topp' : 'Luetopp');
   function felleView() {
     const g = cur().guide, t = g.tab, up = t.startsWith('oke');
     const all = up ? [['okejevn', 'Jevnt'], ['okeform', 'Sider, raglan'], ['oketyper', 'Typer']] : [['jevn', 'Jevnt'], ['lue', topName()], ['form', 'Erme, raglan'], ['typer', 'Typer']];
     const tabs = all.filter(([v]) => toolsOf(cur()).includes(v));
-    const even = (k, f, verb) => `${radios(k, 'mode', 'Hva vet du?', [['antall', `Hvor mange jeg skal ${verb}`], ['til', 'Hvor mange jeg skal ende på']])}
-        <div class="grid">${field(k, 'sts', 'Masker nå')}${field(k, f, g[k].mode === 'antall' ? `Masker å ${verb}` : 'Masker etterpå')}</div>${flatPick(k)}`;
+    const even = (k, f, verb) => `<div class="box">${stepper(k, 'sts', 'Masker nå')}${stepper(k, f, g[k].mode === 'antall' ? `Skal ${verb}` : 'Masker etterpå')}</div>
+        <details data-more ${moreOpen || g[k].mode !== 'antall' || g[k].flat ? 'open' : ''}><summary>Flere valg</summary>${radios(k, 'mode', 'Hva vet du?', [['antall', `Hvor mange jeg skal ${verb}`], ['til', 'Hvor mange jeg skal ende på']])}${flatPick(k)}</details>`;
     const form = (k) => `${radios(k, 'kind', 'Hva former du?', [['erme', up ? 'Sider, 2 per gang' : 'Erme, 2 per gang'], ['raglan', 'Raglan, 8 per gang']])}${flatPick(k)}
-        <div class="grid">${field(k, 'start', 'Masker nå')}${field(k, 'end', 'Masker til slutt')}${field(k, 'len', `${g[k].flat ? 'Pinner' : 'Omganger'} å fordele på`)}</div>
+        <div class="box">${stepper(k, 'start', 'Masker nå')}${stepper(k, 'end', 'Masker til slutt')}${stepper(k, 'len', `${g[k].flat ? 'Pinner' : 'Omganger'} å fordele på`)}</div>
         <details ${g[k].cm || g[k].gauge ? 'open' : ''}><summary>Regn om fra centimeter</summary><div class="grid" style="margin-top:10px">${field(k, 'cm', 'Lengde i cm', 'decimal')}${field(k, 'gauge', `${g[k].flat ? 'Pinner' : 'Omganger'} på 10 cm`, 'decimal')}</div></details>`;
     const inputs = {
       jevn: () => even('jevn', 'dec', 'felle'),
       okejevn: () => even('okejevn', 'inc', 'øke'),
-      lue: () => `<div class="grid">${field('lue', 'sts', 'Masker nå')}${field('lue', 'n', 'Felt rundt toppen')}</div>
+      lue: () => `<div class="box">${stepper('lue', 'sts', 'Masker nå')}${stepper('lue', 'n', 'Felt rundt toppen')}</div>
         ${radios('lue', 'rhythm', 'Hvor ofte vil du felle?', [['annen', 'Annenhver omgang'], ['miks', 'Annenhver, så hver'], ['hver', 'Hver omgang']])}
         <p>Annenhver gir den høyeste toppen, hver omgang den korteste. 8 felt er vanlig.</p>`,
       form: () => form('form'),
       okeform: () => form('okeform'),
     };
-    return `<div class="head pad"><h1>${up ? 'Økeguide' : 'Felleguide'}</h1><p class="sub">${esc(cur().name)}, ${TYPES[cur().type][0].toLowerCase()} <button data-do="edit">Endre type</button></p>
-      <div class="rowx dir"><button class="quiet" data-do="tab" data-v="jevn" id="d-felle" aria-pressed="${!up}">Felle</button><button class="quiet" data-do="tab" data-v="okejevn" id="d-oke" aria-pressed="${up}">Øke</button></div>
+    return `<div class="head pad"><div class="title"><h1>${up ? 'Øke masker' : 'Felle masker'}</h1><div class="dir"><button data-do="tab" data-v="jevn" id="d-felle" aria-pressed="${!up}">Felle</button><button data-do="tab" data-v="okejevn" id="d-oke" aria-pressed="${up}">Øke</button></div></div>
+      <p class="sub">For «${esc(cur().name)}»</p>
       <div class="tabs" role="tablist">${tabs.map(([v, n]) => `<button role="tab" id="t-${v}" data-do="tab" data-v="${v}" aria-selected="${v === t}">${n}</button>`).join('')}</div></div>
       <div class="panel pad" role="tabpanel" aria-labelledby="t-${t}">${t === 'typer' ? typer() : t === 'oketyper' ? oketyper() : `${inputs[t]()}<div id="res" class="panel" style="padding:0">${result()}</div>
-        <p><small>m = maske, ${up ? 'øk 1 H og øk 1 V = økning som heller mot høyre og venstre, se Typer' : '2 r sm = 2 rett sammen'}. «Strikk» betyr å følge mønsteret du har.</small></p>`}</div>`;
+        <p><small>${up ? 'Øk 1 H og øk 1 V er økninger som heller mot høyre og venstre, se Typer. ' : '«Strikk 2 sammen» er 2 rett sammen, ofte skrevet 2 r sm. '}«Strikk» betyr å følge mønsteret du har. Verktøyene passer til det du har valgt under Endre prosjektet.</small></p>`}</div>`;
   }
 
   /* ---------- Dialoger ---------- */
@@ -646,6 +719,7 @@
     $('#dlg').scrollTop = 0;
   }
   const close = () => $('#dlg').close();
+  $('#dlg').addEventListener('close', () => { if (!$('#dlg').open) $('#dlg').innerHTML = ''; });
   const inp = (id, label, value, attrs = '') => `<label class="f">${label}<input id="${id}" name="${id}" autocomplete="off" value="${esc(value)}" ${attrs}></label>`;
   const NUM = 'inputmode="numeric" maxlength="5"';
 
@@ -659,12 +733,13 @@
       ${inp('p-goal', 'Mål, hvis du har et', p.goal || '', NUM)}<label class="f">Notater<textarea id="p-note" name="p-note" maxlength="5000" placeholder="Størrelse, endringer, tips til neste gang">${esc(p.note)}</textarea></label>
       <details ${p.garn || p.pinner || p.fastM || p.fastO ? 'open' : ''}><summary>Garn, pinner og strikkefasthet</summary><div class="grid" style="margin-top:10px">${inp('p-garn', 'Garn', p.garn, 'maxlength="120"')}${inp('p-pinner', 'Pinner', p.pinner, 'maxlength="60" placeholder="4 mm rundpinne"')}
         ${inp('p-fastM', 'Masker på 10 cm', p.fastM, 'inputmode="decimal" maxlength="6"')}${inp('p-fastO', 'Omganger på 10 cm', p.fastO, 'inputmode="decimal" maxlength="6"')}</div></details>
-      ${isNew ? '<label class="f">Prosjektbilde, hvis du vil<input id="p-photo" type="file" accept="image/*"></label><p id="b-msg" role="alert"></p>' : p.photo ? '<fieldset class="seg"><legend>Prosjektbilde</legend><label><input type="radio" name="p-keep" value="1" checked><span>Behold</span></label><label><input type="radio" name="p-keep" value=""><span>Fjern</span></label></fieldset>' : ''}
+      ${isNew ? `<details><summary>Prosjektbilde</summary>${photoFields()}</details><p id="b-msg" role="alert"></p>` : p.photo ? '<fieldset class="seg"><legend>Prosjektbilde</legend><label><input type="radio" name="p-keep" value="1" checked><span>Behold</span></label><label><input type="radio" name="p-keep" value=""><span>Fjern</span></label></fieldset>' : ''}
       ${isNew ? '' : `<fieldset class="seg"><legend>Status</legend><label><input type="radio" name="p-done" value="" ${p.done ? '' : 'checked'}><span>På pinnene</span></label><label><input type="radio" name="p-done" value="1" ${p.done ? 'checked' : ''}><span>Ferdig, i arkivet</span></label></fieldset>`}`,
     async (d) => {
-      const file = $('#p-photo')?.files[0];
-      if (file) {
-        try { p.photo = await savePhoto(file); } catch { $('#b-msg').textContent = 'Fikk ikke brukt bildet. Prøv et JPG- eller PNG-bilde.'; return false; }
+      if (isNew) {
+        const photo = await photoFromForm();
+        if (photo === null) return false;
+        p.photo = photo;
       } else if (d.has('p-keep') && !d.get('p-keep')) p.photo = '';
       Object.assign(p, { name: d.get('p-name').trim() || 'Uten navn', yarn: d.get('p-yarn'), type: d.get('p-type'), done: !!d.get('p-done'), flat: !!d.get('p-flat'), goal: int(d.get('p-goal'), 0, 99999, 0), note: d.get('p-note'), garn: d.get('p-garn').trim(), pinner: d.get('p-pinner').trim(), fastM: d.get('p-fastM').trim(), fastO: d.get('p-fastO').trim() });
       for (const k of ['form', 'okeform']) if (!p.guide[k].gauge) p.guide[k].gauge = p.fastO;
@@ -827,7 +902,7 @@
       awake().then((ok) => { if (ok === false) { S.awake = false; save(); render(); toast('Enheten lot oss ikke holde skjermen på. Strømsparing kan være grunnen.'); } });
     },
     edit: (b) => { projectDialog(byId(b.dataset.p)); return false; },
-    archive: (b) => { const p = byId(b.dataset.p); change(p.done ? 'Tilbake i oversikten' : 'Flyttet til arkivet', () => { p.done = !p.done; }); return false; },
+    archive: (b) => { const p = byId(b.dataset.p); close(); change(p.done ? 'Tilbake i oversikten' : 'Flyttet til arkivet', () => { p.done = !p.done; }); return false; },
     trash: () => { trashDialog(); return false; },
     untrash: (b) => {
       const t = S.trash.find((x) => x.id === b.dataset.id);
@@ -841,9 +916,17 @@
       return false;
     },
     snooze: () => { S.snooze = Date.now() + 7 * DAY; },
-    photo: (b) => { pickPhoto(b.dataset.p); return false; },
+    photo: (b) => { photoDialog(byId(b.dataset.p)); return false; },
+    delphoto: (b) => { close(); change('Prosjektbildet er fjernet', () => { byId(b.dataset.p).photo = ''; }); return false; },
+    menu: (b) => { menuDialog(byId(b.dataset.p)); return false; },
+    nudge: (b) => {
+      const e = document.getElementById(b.dataset.for);
+      e.value = String(Math.min(99999, Math.max(1, Math.round(num(e.value) || 0) + Number(b.dataset.by))));
+      e.dispatchEvent(new Event('input', { bubbles: true }));
+      return false;
+    },
     pattern: (b) => { patternDialog(byId(b.dataset.p)); return false; },
-    delpattern: (b) => { const has = (p) => p.patterns.some((x) => x.id === b.dataset.id); change('Oppskriften ligger i papirkurven', () => { const p = S.projects.find(has); if (!p) return; throwAway({ kind: 'oppskrift', pattern: p.patterns.find((x) => x.id === b.dataset.id), from: p.id, fromName: p.name }); p.patterns = p.patterns.filter((x) => x.id !== b.dataset.id); }); return false; },
+    delpattern: (b) => { const has = (p) => p.patterns.some((x) => x.id === b.dataset.id); close(); change('Oppskriften ligger i papirkurven', () => { const p = S.projects.find(has); if (!p) return; throwAway({ kind: 'oppskrift', pattern: p.patterns.find((x) => x.id === b.dataset.id), from: p.id, fromName: p.name }); p.patterns = p.patterns.filter((x) => x.id !== b.dataset.id); }); return false; },
     file: (b) => { openFile(b.dataset.id, b.dataset.how); return false; },
     newproject: () => { projectDialog(); return false; },
     open: (b) => { S.active = b.dataset.id; cur().used = Date.now(); go('teller'); },
@@ -951,13 +1034,16 @@
     else $('#res').innerHTML = result();
   });
   // Samme app åpen i to faner: ta inn det den andre fanen lagret.
+  document.addEventListener('toggle', (e) => {
+    if (e.target.dataset.draw !== undefined) drawOpen = e.target.open;
+    if (e.target.dataset.more !== undefined) moreOpen = e.target.open;
+  }, true);
   addEventListener('storage', (e) => { if (e.key === KEY && e.newValue && !$('#dlg').open) { S = load(); render(); } });
 
   function render() {
     const focus = document.activeElement;
     const key = focus?.closest?.('#app') && (focus.id ? `#${CSS.escape(focus.id)}` : focus.dataset.do && `[data-do="${focus.dataset.do}"]${focus.dataset.id ? `[data-id="${CSS.escape(focus.dataset.id)}"]` : ''}${focus.dataset.p ? `[data-p="${CSS.escape(focus.dataset.p)}"]` : ''}${focus.dataset.by ? `[data-by="${focus.dataset.by}"]` : ''}`);
-    document.documentElement.dataset.yarn = cur().yarn;
-    $('meta[name=theme-color]').content = getComputedStyle(document.documentElement).getPropertyValue('--yarn').trim();
+    $('meta[name=theme-color]').content = getComputedStyle(document.documentElement).getPropertyValue('--bg').trim();
     $('#app').innerHTML = { prosjekter: oversikt, teller: tellerView, felle: felleView, arkiv: arkivView, fasthet: fasthetView }[S.view]();
     for (const v of ['prosjekter', 'teller', 'felle']) $(`#nav-${v}`).toggleAttribute('aria-current', S.view === v || (v === 'prosjekter' && ['arkiv', 'fasthet'].includes(S.view)));
     showPhotos();

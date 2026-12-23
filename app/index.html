@@ -3,10 +3,10 @@
 <head>
 <meta charset="utf-8">
 <title>Maskevenn</title>
-<meta name="claude:search" content="Norsk strikkeapp med prosjektoversikt, oppskrifter, rundeteller, felleguide, økeguide og strikkefasthet. Trykk på strikketøyet for å telle en omgang, og regn ut jevne fellinger for en omgang, en luetopp, et erme eller raglan. Viser strikkede masker i valgt garnfarge under et stort tall.">
+<meta name="claude:search" content="Norsk strikkeapp med prosjektoversikt, oppskrifter, rundeteller, felleguide, økeguide og strikkefasthet. Prosjektene har eget bilde, telleren har én stor knapp, og guiden regner ut jevne fellinger for en omgang, en luetopp, et erme eller raglan.">
 <meta name="description" content="Strikkeprosjekter med oppskrift, rundeteller, felleguide, økeguide og strikkefasthet.">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#a81e42">
+<meta name="theme-color" content="#eef3ec">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Maskevenn">
 <link rel="manifest" href="manifest.webmanifest">
@@ -17,9 +17,9 @@
 <body>
 <main id="app"></main>
 <nav aria-label="Hovedmeny">
-  <button id="nav-prosjekter" data-do="view" data-v="prosjekter">Prosjekter</button>
-  <button id="nav-teller" data-do="view" data-v="teller">Teller</button>
-  <button id="nav-felle" data-do="view" data-v="felle">Guide</button>
+  <button id="nav-prosjekter" data-do="view" data-v="prosjekter"><span><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7H20M4 12H20M4 17H14"/></svg></span>Prosjekter</button>
+  <button id="nav-teller" data-do="view" data-v="teller"><span><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3A9 9 0 1 0 12 21A9 9 0 1 0 12 3M12 8V16M8 12H16"/></svg></span>Teller</button>
+  <button id="nav-felle" data-do="view" data-v="felle"><span><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 4H16A3 3 0 0 1 19 7V20H8A3 3 0 0 1 5 17ZM9 9H15M9 13H15"/></svg></span>Guide</button>
 </nav>
 <div id="toast" role="status"></div>
 <div id="live" class="sr" aria-live="polite"></div>

@@ -2,7 +2,7 @@
 
 Strikkeprosjekter med oppskrift, rundeteller, felle- og økeguide og strikkefasthet. Vanlig nettside uten byggesteg, som kan installeres som app.
 
-Prosjekter, tall og opplastede PDF-er ligger bare i nettleseren til den som bruker appen. Ingenting sendes til en server.
+Prosjekter, tall og opplastede PDF-er ligger bare i nettleseren til den som bruker appen. Det eneste som sendes til serveren er lenken når noen henter prosjektbilde fra nettet (`app/bilde.php`). Serveren henter bildet, sender det tilbake og lagrer ingenting.
 
 ## Utrulling
 
@@ -15,6 +15,7 @@ Krever hemmelighetene `FTP_SERVER`, `FTP_USERNAME` og `FTP_PASSWORD` under Setti
 - `app/felling.js`: regnestykkene
 - `app/lager.js`: formen på det brukeren har lagret, og innlesing av data fra alle tidligere versjoner
 - `app/app.js`: skjermbilder og lagring (localStorage for tall, IndexedDB for filer og bilder)
+- `app/bilde.php`: henter prosjektbilde fra en lenke til et bilde eller en side. Krever PHP med curl.
 - `app/style.css`: utseende
 - `app/pdfjs/`: PDF.js fra Mozilla (Apache 2.0), lager miniatyrbilder av PDF-er på enheten
 - `app/sw.js`: bruk uten nett. Versjonen settes av utrullingen.
@@ -26,6 +27,6 @@ Krever hemmelighetene `FTP_SERVER`, `FTP_USERNAME` og `FTP_PASSWORD` under Setti
 - Testene leser alle eksemplene og stopper utleggingen hvis noe mangler.
 - Appen tar en kopi av prosjektlisten før en ny versjon rører den. Slettede prosjekter, oppskrifter og filer ligger i minst 30 dager.
 
-Kjør testene med `node --test test/*.test.js`. Prøv lokalt med `python3 -m http.server` i `app/`.
+Kjør testene med `node --test test/*.test.js` og `php test/bilde.test.php`. Prøv lokalt med `php -S localhost:8123 -t app`.
 
-Skriften er Familjen Grotesk (SIL Open Font License, se `app/familjen-grotesk-LICENSE.txt`).
+Skriften er Figtree (SIL Open Font License, se `app/figtree-LICENSE.txt`).

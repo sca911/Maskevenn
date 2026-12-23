@@ -27,7 +27,9 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Test regnestykkene og at lagrede data fra alle versjoner overlever
-        run: node --test test/*.test.js
+        run: |
+          node --test test/*.test.js
+          php test/bilde.test.php
 
       - name: Sett versjon
         run: |
@@ -59,3 +61,12 @@ jobs:
           echo | openssl s_client -connect maskevenn.scadev.no:443 -servername maskevenn.scadev.no 2>/dev/null | openssl x509 -noout -subject -ext subjectAltName -enddate || true
           echo "Nettsiden svarer versjon '$web', ventet '$lokal'. Sjekk at maskevenn.scadev.no finnes, har https og viser mappa /maskevenn/."
           exit 1
+
+      - name: Kontroller at bilder kan hentes fra lenker
+        run: |
+          svar=$(curl -sS -m 30 -o bilde.ut -w '%{http_code} %{content_type}' -X POST -H 'X-Maskevenn: 1' --data 'https://maskevenn.scadev.no/icon-180.png' https://maskevenn.scadev.no/bilde.php || true)
+          echo "bilde.php svarer: $svar"
+          case "$svar" in
+            '200 image/png') echo OK ;;
+            *) head -c 300 bilde.ut; echo; echo "::warning::Serveren kan ikke hente prosjektbilder fra lenker. Resten av appen virker. Trolig mangler PHP med curl." ;;
+          esac
