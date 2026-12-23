@@ -101,6 +101,19 @@ for (let v = 1; v <= VERSION; v++) {
   });
 }
 
+test('filer slettes først når de har vært ute av bruk i 30 dager', async ({ p, site }) => {
+  const file = (id) => ({ id, name: `${id}.pdf`, type: 'application/pdf', data: PDF });
+  const ago = (days) => Date.now() - days * 864e5;
+  const data = { v: 3, active: 'a', projects: [{ id: 'a', name: 'Lue', patterns: [{ id: 'ibruk', kind: 'fil', name: 'Lue' }] }] };
+  await seed(p, site, data, {
+    files: ['ibruk', 'nettopp', 'dag29', 'dag31'].map(file),
+    safe: [{ id: 'papirkurv', since: { ibruk: ago(99), dag29: ago(29), dag31: ago(31) } }],
+  });
+  await p.goto(site.url);
+  const left = async () => (await stored(p, 'maskevenn')).map((f) => f.id).filter((id) => !id.startsWith('bilde:')).sort();
+  await expect.poll(left).toEqual(['dag29', 'ibruk', 'nettopp']);
+});
+
 test('knappen Oppdater gir ny versjon og beholder tallet', async ({ p, site }) => {
   await p.goto(site.url);
   await nav(p, 'teller');

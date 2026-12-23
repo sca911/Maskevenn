@@ -83,7 +83,7 @@ async function seed(p, site, data, { files = [], safe = [] } = {}) {
         q.onerror = () => no(q.error);
       });
       const t = db.transaction('filer', 'readwrite');
-      for (const f of list) t.objectStore('filer').put({ ...f, data: Uint8Array.from(atob(f.data), (c) => c.charCodeAt(0)).buffer });
+      for (const f of list) t.objectStore('filer').put(f.data ? { ...f, data: Uint8Array.from(atob(f.data), (c) => c.charCodeAt(0)).buffer } : f);
       await new Promise((ok, no) => { t.oncomplete = ok; t.onabort = () => no(t.error); });
       db.close();
     }
